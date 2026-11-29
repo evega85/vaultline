@@ -18,7 +18,7 @@ from .. import icons, theme
 from .frameless import available as native_available
 
 ICON_SIZE = 48      # logical px; the same height as the palette's bar
-SNAP = 24           # it always sticks to the nearest edge; this close to a second one too (a corner)
+SNAP = 24           # dropped this close to an edge (or two: a corner), it sticks to it; else it stays put
 EDGE_GAP = 6        # distance kept from a side or bottom edge it sticks to; the top is flush,
                     # like the bar it grows into
 RADIUS = 8          # Windows 11's rounded window corner, as on the palette
@@ -26,16 +26,16 @@ DRAG_START = 4      # px the mouse must move before a press becomes a drag
 
 
 def snap_point(pos: QPoint, size: int, area: QRect, snap: int = SNAP, gap: int = EDGE_GAP) -> QPoint:
-    """Where an icon dropped at `pos` (its top-left) ends up: on the nearest screen edge of `area`
-    (`gap` px in from it), and also flush with a second edge it was let go close to (a corner)."""
+    """Where an icon dropped at `pos` (its top-left) ends up: kept inside `area`, and stuck to any
+    edge it was let go within `snap` px of (`gap` px in from it; the top is flush). Elsewhere it
+    stays where it was dropped (owner's request, 2026-11-29)."""
     lo_x, hi_x = area.left() + gap, area.right() - size + 1 - gap
     lo_y, hi_y = area.top(), area.bottom() - size + 1 - gap
     x = min(max(pos.x(), lo_x), hi_x)
     y = min(max(pos.y(), lo_y), hi_y)
     dist = {"left": x - lo_x, "right": hi_x - x, "top": y - lo_y, "bottom": hi_y - y}
-    nearest = min(dist, key=dist.get)
     for edge, d in dist.items():
-        if edge == nearest or d < snap:
+        if d < snap:
             if edge == "left" and dist["left"] <= dist["right"]:
                 x = lo_x
             elif edge == "right" and dist["right"] < dist["left"]:

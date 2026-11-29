@@ -18,9 +18,13 @@ AREA = QRect(0, 0, 1920, 1040)  # a work area above a 40px taskbar
 
 
 def test_snap_point():
-    assert snap_point(QPoint(800, 400), ICON_SIZE, AREA) == QPoint(800, 0)   # middle: nearest edge (top), flush
-    assert snap_point(QPoint(800, 900), ICON_SIZE, AREA).y() == AREA.bottom() - ICON_SIZE + 1 - EDGE_GAP
-    assert snap_point(QPoint(1700, 500), ICON_SIZE, AREA).x() == AREA.right() - ICON_SIZE + 1 - EDGE_GAP
+    assert snap_point(QPoint(800, 400), ICON_SIZE, AREA) == QPoint(800, 400)  # middle: stays where dropped
+    assert snap_point(QPoint(800, 15), ICON_SIZE, AREA) == QPoint(800, 0)     # near the top: flush with it
+    bottom = AREA.bottom() - ICON_SIZE + 1 - EDGE_GAP
+    assert snap_point(QPoint(800, bottom - 10), ICON_SIZE, AREA).y() == bottom
+    assert snap_point(QPoint(800, bottom - 60), ICON_SIZE, AREA).y() == bottom - 60  # not close: stays
+    edge = AREA.right() - ICON_SIZE + 1 - EDGE_GAP
+    assert snap_point(QPoint(edge - 10, 500), ICON_SIZE, AREA).x() == edge
     assert snap_point(QPoint(10, 400), ICON_SIZE, AREA) == QPoint(EDGE_GAP, 400)    # near left: sticks
     right = AREA.right() - ICON_SIZE + 1
     assert snap_point(QPoint(right - 5, 3), ICON_SIZE, AREA) == QPoint(right - EDGE_GAP, 0)  # corner
