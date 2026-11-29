@@ -285,6 +285,13 @@ class Match:
     how: str               # "window" (association), "title" or "url"
 
 
+def is_autoopen_entry(e) -> bool:
+    """In a top-level "AutoOpen" folder: the main database's own (group "AutoOpen"), or an attached
+    one's (group "<vault> / AutoOpen"). Those entries hold another database's password."""
+    parts = (getattr(e, "group", "") or "").split(" / ")
+    return parts[0] == "AutoOpen" or (bool(getattr(e, "vault", "")) and parts[1:2] == ["AutoOpen"])
+
+
 def find_matches(entries: Iterable, title: str) -> list[Match]:
     """Entries for a window title, from the first of these that finds any: window associations,
     the entry title in the window title, the URL's site name in the window title. Entries with
@@ -294,7 +301,8 @@ def find_matches(entries: Iterable, title: str) -> list[Match]:
         return []
     # Sign-up profiles have no login to type (the default sequence would be just Tab and Enter):
     # their fields are typed one at a time from the details panel.
-    usable = [e for e in entries if not getattr(e, "is_identity", False)
+    # AutoOpen entries hold other databases' master passwords: never offered for a window.
+    usable = [e for e in entries if not getattr(e, "is_identity", False) and not is_autoopen_entry(e)
               and (getattr(e, "autotype", None) is None or (e.autotype.enabled and not e.autotype.expired))]
     info = lambda e: getattr(e, "autotype", None) or AutoTypeInfo()  # noqa: E731
 

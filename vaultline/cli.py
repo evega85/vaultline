@@ -24,6 +24,8 @@ Examples
   vaultline-cli cards fix --dry-run     (show what would be tidied, change nothing)
   vaultline-cli cards fix               (hide card numbers/codes, move imported
                                          Password_xxxxx fields into Password, etc.)
+  vaultline-cli passkeys                (logins with a passkey: can KeePassium use it?)
+  vaultline-cli passkeys fix --dry-run  (show what would be repaired, change nothing)
   vaultline-cli update 3f2a9c --brand Visa --cardholder "A Person"
   vaultline-cli secret 3f2a9c --field password
                                         (only for entries in the folder shared with
@@ -121,7 +123,13 @@ def _print(cmd: str, result, as_json: bool) -> None:
                             "FIXES"]))
         print(f"\n{len(result)} cards")
         return
-    if cmd == "cards-fix":
+    if cmd == "passkeys":
+        rows = [[e["id"][:8], e["title"], "ok" if not e["passkey"]["problems"] else "; ".join(e["passkey"]["problems"]),
+                 str(len(e["passkey"]["fixes"]))] for e in result]
+        print(_table(rows, ["ID", "TITLE", "PASSKEY", "FIXES"]))
+        print(f"\n{len(result)} passkeys")
+        return
+    if cmd in ("cards-fix", "passkeys-fix"):
         items = result.get("would_change", result.get("changed", []))
         head = "Would change:" if result.get("dry_run") else ("Done: " + result["done"] if "done" in result
                                                              else "Nothing to fix.")
@@ -192,6 +200,11 @@ def main(argv: list[str] | None = None) -> int:
     cf = csub.add_parser("fix", help="bring cards to the standard layout (values stay inside Vaultline)")
     cf.add_argument("ids", nargs="*", help="only these cards (default: all)")
     cf.add_argument("--dry-run", action="store_true", help="show what would change, change nothing")
+    pp = sub.add_parser("passkeys", help="list logins with a passkey, or repair them with 'passkeys fix'")
+    psub = pp.add_subparsers(dest="pcmd")
+    pf = psub.add_parser("fix", help="put passkeys in the form KeePassium/KeePassXC read (values stay inside Vaultline)")
+    pf.add_argument("ids", nargs="*", help="only these entries (default: all)")
+    pf.add_argument("--dry-run", action="store_true", help="show what would change, change nothing")
     sp = sub.add_parser("secret", help="one value from the folder shared with agents (asks you in Vaultline)")
     sp.add_argument("id")
     sp.add_argument("--field", choices=("password", "username", "otp"), default="password")
@@ -229,6 +242,11 @@ def main(argv: list[str] | None = None) -> int:
                 cmd, args = "cards-fix", {"ids": a.ids, "dry_run": a.dry_run}
             else:
                 cmd, args = "cards", {}
+        elif a.cmd == "passkeys":
+            if a.pcmd == "fix":
+                cmd, args = "passkeys-fix", {"ids": a.ids, "dry_run": a.dry_run}
+            else:
+                cmd, args = "passkeys", {}
         elif a.cmd == "delete":
             cmd, args = "delete", {"ids": a.ids}
         elif a.cmd == "compare":

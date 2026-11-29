@@ -534,3 +534,19 @@ def test_real_typing_into_qlineedit(tmp_path):
         assert lines.get(timeout=10) == repr(("user.name", "pässwörd😀 {x}%~"))
     finally:
         proc.kill()
+
+
+def test_autoopen_entries_never_matched():
+    """AutoOpen entries hold another database's password: never suggested for a window (found on a real
+    vault whose AutoOpen entry was suggested for a window with that name in its title)."""
+    auto = E(title="Robin", password="vault-pw", url="G:/x/Robin.kdbx")
+    auto.group, auto.vault = "AutoOpen", ""
+    attached = E(title="Robin")
+    attached.group, attached.vault = "Shared / AutoOpen", "g:/x/shared.kdbx"
+    login = E(title="Robin")
+    login.group, login.vault = "Personal / AutoOpen stuff", ""
+    found = [m.entry for m in find_matches([auto, attached, login], "Inbox - Robin - Mail")]
+    assert found == [login]
+    assoc = E(title="Vault", autotype=AutoTypeInfo(associations=(("*Robin*", ""),)))
+    assoc.group, assoc.vault = "AutoOpen", ""
+    assert find_matches([assoc], "Robin - Notepad") == []

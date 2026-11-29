@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import identity as idlib, otp as otplib
+from . import identity as idlib, otp as otplib, passkey as pklib
 
 
 class BitwardenError(ValueError):
@@ -154,29 +154,6 @@ def _when(text) -> datetime | None:
         return None
 
 
-def _b64url_from_hex(text: str) -> str:
-    try:
-        raw = bytes.fromhex(text.replace("-", ""))
-    except ValueError:
-        return text
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
-
-
-def _passkey_fields(cred: dict) -> list[tuple[str, str, bool]]:
-    out = []
-    if cred.get("credentialId"):
-        out.append(("KPEX_PASSKEY_CREDENTIAL_ID", _b64url_from_hex(str(cred["credentialId"])), True))
-    if cred.get("keyValue"):
-        raw = base64.urlsafe_b64decode(str(cred["keyValue"]) + "=" * (-len(str(cred["keyValue"])) % 4))
-        pem = "-----BEGIN PRIVATE KEY-----" + base64.b64encode(raw).decode() + "-----END PRIVATE KEY-----"
-        out.append(("KPEX_PASSKEY_PRIVATE_KEY_PEM", pem, True))
-    out.append(("KPEX_PASSKEY_USERNAME", str(cred.get("userName") or ""), False))
-    out.append(("KPEX_PASSKEY_RELYING_PARTY", str(cred.get("rpId") or ""), False))
-    if cred.get("userHandle"):
-        out.append(("KPEX_PASSKEY_USER_HANDLE", str(cred["userHandle"]), True))
-    return out
-
-
 def _item(raw: dict, folders: dict[str, str]) -> ImportItem:
     s = lambda v: "" if v is None else str(v)  # noqa: E731
     it = ImportItem(title=s(raw.get("name")) or "(untitled)", notes=s(raw.get("notes")),
@@ -214,7 +191,7 @@ def _item(raw: dict, folders: dict[str, str]) -> ImportItem:
                 add(f"KP2A_URL_{n}", extra)
         creds = login.get("fido2Credentials") or []
         for cred in creds[:1]:  # KeePassXC keeps one passkey per entry
-            for key, value, prot in _passkey_fields(cred):
+            for key, value, prot in pklib.from_bitwarden(cred, it.username):
                 add(key, value, prot)
         if creds:
             it.tags.append("Passkey")

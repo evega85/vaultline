@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from .vault import (ChangeMasterPassword, CopyEntries, CopyFolder, CreateFolder, DeleteEntries, DeleteFolder, EntryEdit, GroupView, IconUpdate,
-                    ImportEntries, MergeDuplicate, MoveEntries, MoveFolder, NormalizeCards, RenameFolder, Snapshot, UpdateEntry,
+                    ImportEntries, MergeDuplicate, MoveEntries, MoveFolder, NormalizeCards, NormalizePasskeys, RenameFolder, Snapshot, UpdateEntry,
                     VaultError)
 
 AUTOOPEN_GROUP = "AutoOpen"
@@ -297,7 +297,7 @@ class Router:
             if dest != key:
                 return [(MOVES, CrossMove(key, dest, (), change.uuid, self._gid(change.parent_uuid)))]
             return [(key, replace(change, parent_uuid=self._gid(change.parent_uuid)))]
-        if isinstance(change, (DeleteEntries, NormalizeCards)):
+        if isinstance(change, (DeleteEntries, NormalizeCards, NormalizePasskeys)):
             by: dict[str, list[str]] = {}
             for u in change.uuids:
                 by.setdefault(self.of(u), []).append(u)

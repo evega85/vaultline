@@ -530,7 +530,8 @@ def test_cli_cards_fix_never_shows_values(setup):
     secrets = ("5500000000000004", "777", "bank-pw-xyz", "03/28", "0328")
     outputs = []
     before = db.read_bytes()
-    for argv in (["--json", "cards"], ["cards"], ["cards", "fix", "--dry-run"], ["--json", "list"]):
+    for argv in (["--json", "cards"], ["cards"], ["cards", "fix", "--dry-run"], ["--json", "list"],
+                 ["passkeys"], ["--json", "passkeys", "fix", "--dry-run"]):
         r = run(*argv)
         assert r["code"] == 0, r
         outputs.append(r["out"])

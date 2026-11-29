@@ -38,7 +38,7 @@ from lxml import etree
 from pykeepass import PyKeePass
 from pykeepass.exceptions import CredentialsError, HeaderChecksumError, PayloadChecksumError
 
-from . import identity as idlib, otp as otplib
+from . import identity as idlib, otp as otplib, passkey as pklib
 from .autotype import AutoTypeInfo
 
 STANDARD_FIELDS = ("Title", "UserName", "Password", "URL", "Notes")
@@ -232,6 +232,9 @@ class EntryView:
     extra_urls: tuple[str, ...] = ()  # more websites (KP2A_URL fields), in order
     data: dict = field(default_factory=dict)  # Vaultline's own CustomData items ("Vaultline.*"), hidden
     shares: tuple[str, ...] = ()  # vault ids this entry is shared with (set by the controller, see sharing.py)
+    has_passkey: bool = False  # KPEX_PASSKEY_* fields (passkey.py); the values stay in the kdbx
+    passkey_problems: tuple[str, ...] = ()  # why KeePassium/KeePassXC can't use it, without values
+    passkey_fixes: tuple[str, ...] = ()  # what NormalizePasskeys would repair, without values
 
     def get_field(self, key: str) -> str:
         return next((f.value for f in self.custom if f.key == key), "")
@@ -465,6 +468,13 @@ class DeleteFolder:
 @dataclass
 class NormalizeCards:
     """Bring card entries to the standard layout (see card_fixes). Values never leave the vault."""
+    uuids: list[str]
+
+
+@dataclass
+class NormalizePasskeys:
+    """Repair passkey fields so KeePassium/KeePassXC can use them (passkey.repaired: PEM lines, Bitwarden's
+    b64. credential ids, an empty passkey username). The key itself is never changed or shown."""
     uuids: list[str]
 
 
@@ -744,6 +754,9 @@ class Vault:
             modified=e.mtime,
             totp=otplib.from_fields(fields),
             autotype=self._autotype_info(e),
+            has_passkey=pklib.has_passkey(fields),
+            passkey_problems=tuple(pklib.problems(fields)),
+            passkey_fixes=tuple(pklib.fix_descriptions(fields)),
         )
 
     @staticmethod
@@ -913,6 +926,18 @@ class Vault:
         elif isinstance(change, NormalizeCards):
             for u in change.uuids:
                 self._normalize_card(self._entry(u))
+        elif isinstance(change, NormalizePasskeys):
+            for u in change.uuids:
+                e = self._entry(u)
+                fix = pklib.repaired(_string_fields(e))
+                if not fix:
+                    continue
+                e.save_history()
+                for key, value in fix.items():
+                    _remove_field(e, key)
+                    e._set_string_field(key, value, pklib.PROTECTED[key])
+                e.touch(modify=True)
+                self.last_touched.append(e.uuid.hex)
         elif isinstance(change, Transfer):
             self._apply_transfer(change)
         elif isinstance(change, MergeDuplicate):

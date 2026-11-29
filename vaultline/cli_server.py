@@ -24,7 +24,7 @@ import re
 from . import identity as idlib, pipe_name
 from .agent_access import AccessRefused, AgentGate, client_process, log_access, shared_folder_path, shared_ids_for
 from .controller import VaultController
-from .vault import (CopyEntries, CreateFolder, DeleteEntries, DeleteFolder, EntryView, MergeDuplicate, MoveEntries, MoveFolder, NormalizeCards,
+from .vault import (CopyEntries, CreateFolder, DeleteEntries, DeleteFolder, EntryView, MergeDuplicate, MoveEntries, MoveFolder, NormalizeCards, NormalizePasskeys,
                     RenameFolder, Snapshot, UpdateEntry, card_fixes, CustomField, EntryEdit)
 
 PIPE_NAME = pipe_name("cli")
@@ -66,6 +66,8 @@ def entry_meta(v: EntryView) -> dict:
         "created": v.created.isoformat() if v.created else None,
         "modified": v.modified.isoformat() if v.modified else None,
     }
+    if v.has_passkey:  # never the passkey's values, only whether other apps can use it
+        meta["passkey"] = {"problems": list(v.passkey_problems), "fixes": list(v.passkey_fixes)}
     if v.is_card:
         meta["card"] = {
             "brand": v.card_brand,
@@ -243,6 +245,19 @@ class CliServer(QObject):
                 return {"dry_run": bool(args.get("dry_run")), "would_change": plan}
             return self._apply(sock, [NormalizeCards([p["id"] for p in plan])],
                                f"fixed {len(plan)} card{'s' if len(plan) != 1 else ''}")
+        if cmd == "passkeys":
+            return [entry_meta(v) for v in snap.entries if v.has_passkey]
+        if cmd == "passkeys-fix":
+            if args.get("ids"):
+                targets = [v for v in (self._entry(snap, i) for i in self._list(args, "ids")) if v.has_passkey]
+            else:
+                targets = [v for v in snap.entries if v.has_passkey]
+            plan = [{"id": v.uuid, "title": v.title, "fixes": list(v.passkey_fixes)} for v in targets]
+            plan = [p for p in plan if p["fixes"]]
+            if args.get("dry_run") or not plan:
+                return {"dry_run": bool(args.get("dry_run")), "would_change": plan}
+            return self._apply(sock, [NormalizePasskeys([p["id"] for p in plan])],
+                               f"repaired {len(plan)} passkey{'s' if len(plan) != 1 else ''}")
         if cmd == "batch":
             ops = args.get("ops")
             if not isinstance(ops, list) or not ops:
