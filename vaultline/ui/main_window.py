@@ -54,7 +54,7 @@ class _CurrentStack(QStackedWidget):
         return w.sizeHint() if w is not None else QSize(0, 0)
 
 _LABELS = {"username": "Username", "password": "Password", "otp": "OTP", "url": "URL",
-           "card_code": "Card code", "card_number": "Card number"}
+           "card_code": "Card code", "card_number": "Card number", "card_expiry": "Expiry date"}
 
 
 class _EditorBar(QWidget):
@@ -1250,6 +1250,9 @@ class MainWindow(QMainWindow):
                 self.toast.show_message("No OTP for this entry", kind="warn")
                 return
             value = otplib.current(view.totp)[0]
+        elif kind == "card_expiry":
+            exp = view.card_expiry if view.is_card else None
+            value = f"{exp[0]}{exp[1]}" if exp else ""  # MMYY
         else:
             value = getattr(view, kind, "")
         label = _LABELS[kind]

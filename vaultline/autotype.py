@@ -14,7 +14,9 @@ from dataclasses import dataclass
 from typing import Callable, Iterable
 from urllib.parse import urlsplit
 
-DEFAULT_SEQUENCE = "{USERNAME}{TAB}{PASSWORD}{ENTER}"
+# Fill only: Vaultline never presses Enter (owner's request, 2026-11-29). {ENTER} and ~ in a
+# kdbx sequence are accepted so the rest still types, but they are dropped (see build, type_steps).
+DEFAULT_SEQUENCE = "{USERNAME}{TAB}{PASSWORD}"
 
 VK_TAB, VK_RETURN, VK_SPACE = 0x09, 0x0D, 0x20
 DEFAULT_GAP_MS = 10     # between keystrokes; {DELAY=n} changes it
@@ -130,6 +132,8 @@ def build(sequence: str, entry, otp_code: Callable[[], str] | None = None) -> li
             if count > MAX_REPEAT:
                 raise SequenceError(f"{{{name}}} repeats too many times.")
             vk = _KEYS[m.group(1).upper()]
+            if vk == VK_RETURN:
+                continue  # fill only: never submit the form
             steps.extend(Step("key", vk=vk, part=m.group(1).lower()) for _ in range(count))
         elif m := _DELAY_SET.match(name):
             steps.append(Step("gap", ms=min(int(m.group(1)), 1000), part="delay"))

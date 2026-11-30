@@ -7,20 +7,26 @@ from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 from .. import icons, theme
 from ..vault import EntryView
-from .widgets import Avatar, ElidedLabel, OtpButton
+from .widgets import Avatar, DoubleClick, ElidedLabel, OtpButton
 
 ROW_HEIGHT = 58
 COMPACT_ROW_HEIGHT = 48
+
+# what a double-clicked quick button types: AutoTypeFlow.fill's one-field names and identity.fill_options tokens
+FILL_FIELD = {"username": "username", "password": "password", "otp": "otp",
+              "card_number": "card_number:digits", "card_code": "card_code:as", "card_expiry": "card_expiry:MMYY"}
 
 
 class EntryRow(QWidget):
     copy_requested = Signal(str)   # "username" | "password" | "otp"
     fill_requested = Signal()      # type this entry into the window you came from
+    fill_field_requested = Signal(str)  # a quick button double-clicked: type just that field (AutoTypeFlow.fill)
 
     def __init__(self, view: EntryView, pixmap: QPixmap | None = None, parent: QWidget | None = None,
                  shared: list[str] | None = None):
         super().__init__(parent)
         self.view = view
+        self.quick: dict[str, QPushButton] = {}  # kind -> its quick-access button
         self.setAttribute(Qt.WA_TranslucentBackground)
         lay = self._lay = QHBoxLayout(self)
         lay.setContentsMargins(12, 0, 10, 0)
@@ -69,23 +75,33 @@ class EntryRow(QWidget):
             b.setToolTip(tip)
             b.setFixedWidth(52)
             b.setEnabled(enabled)
-            b.clicked.connect(lambda _=False, k=kind: self.copy_requested.emit(k))
+            self._quick(b, kind)
             lay.addWidget(b)
 
         self.otp_btn: OtpButton | None = None
         if card:
+            # Date + Code take the room of a login's OTP column and Fill button, so columns stay aligned
+            d = self.date_btn = QPushButton("Date")
+            d.setObjectName("Chip")
+            d.setFocusPolicy(Qt.NoFocus)
+            d.setCursor(Qt.PointingHandCursor)
+            d.setToolTip("Copy expiry date (MMYY)")
+            d.setFixedWidth(52)
+            d.setEnabled(view.card_expiry is not None)
+            self._quick(d, "card_expiry")
+            lay.addWidget(d)
             b = QPushButton("Code")
             b.setObjectName("Chip")
             b.setFocusPolicy(Qt.NoFocus)
             b.setCursor(Qt.PointingHandCursor)
             b.setToolTip("Copy card code (Ctrl+T)")
-            b.setFixedSize(98, 26)
+            b.setFixedSize(80, 26)
             b.setEnabled(bool(view.card_code))
-            b.clicked.connect(lambda: self.copy_requested.emit("card_code"))
+            self._quick(b, "card_code")
             self.third = b
         elif view.totp is not None:
             self.otp_btn = OtpButton(view.totp)
-            self.otp_btn.clicked.connect(lambda: self.copy_requested.emit("otp"))
+            self._quick(self.otp_btn, "otp")
             self.third = self.otp_btn
         else:
             self.third = QWidget()
@@ -94,9 +110,6 @@ class EntryRow(QWidget):
 
         if card:
             self.fill_btn = None
-            spacer = QWidget()
-            spacer.setFixedSize(34, 26)
-            lay.addWidget(spacer)
         else:
             b = self.fill_btn = QPushButton()
             b.setObjectName("Chip")
@@ -111,6 +124,13 @@ class EntryRow(QWidget):
             lay.addWidget(b)
 
         self.setFixedHeight(ROW_HEIGHT)
+
+    def _quick(self, b: QPushButton, kind: str) -> None:
+        """A quick-access button: a click copies, a double-click also types just that value (fill only)."""
+        b.clicked.connect(lambda: self.copy_requested.emit(kind))
+        DoubleClick(b, lambda: self.fill_field_requested.emit(FILL_FIELD[kind]))
+        b.setToolTip(b.toolTip() + "\nDouble-click to also type it into the box you were in")
+        self.quick[kind] = b
 
     def set_fill_target(self, title: str) -> None:
         """Tooltip naming the window Fill types into (a page title: never shown as HTML)."""

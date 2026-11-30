@@ -287,7 +287,7 @@ def _has_login(v: EntryView) -> bool:
 
 # The icons beside a field type just that field; a whole login in a password box types this.
 ONE_FIELD = {"username": "{USERNAME}", "password": "{PASSWORD}", "otp": "{TOTP}"}
-PASSWORD_BOX = "{PASSWORD}{ENTER}"
+PASSWORD_BOX = "{PASSWORD}"  # fill only, never Enter
 
 
 class AutoTypeFlow(QObject):
@@ -602,7 +602,7 @@ class AutoTypeFlow(QObject):
     def _type(self, view: EntryView, sequence: str, target: int, whole: bool = True,
               literal: list[Step] | None = None) -> None:
         """Type in the background. `whole` (a whole login): if the box you're in turns out to be a
-        password box, only the password and Enter are typed. `literal`: steps to type as they are
+        password box, only the password is typed (never Enter). `literal`: steps to type as they are
         (a formatted profile or card value), instead of building `sequence`."""
         if self.busy or not self.vc.is_unlocked:
             return

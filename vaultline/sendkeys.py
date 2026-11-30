@@ -207,10 +207,8 @@ def send_char(ch: str) -> bool:
     """One character, layout-free. Characters outside the BMP (emoji) go as their two halves."""
     if ch == "\t":
         return send_vk(VK_TAB)
-    if ch == "\n":
-        return send_vk(VK_RETURN)
-    if ch == "\r":
-        return True
+    if ch in "\r\n":
+        return True  # fill only: a line break never becomes Enter
     data = ch.encode("utf-16-le")
     units = [int.from_bytes(data[i:i + 2], "little") for i in range(0, len(data), 2)]
     downs = [_key(scan=u, flags=KEYEVENTF_UNICODE) for u in units]
@@ -257,6 +255,8 @@ def type_steps(steps: list[Step], target: int, *,
         elif step.kind == "delay":
             sleep(step.ms / 1000)
         elif step.kind == "key":
+            if step.vk == VK_RETURN:
+                continue  # fill only: Enter is never pressed, whatever built the steps
             if why := ready():
                 return Result(False, f"{why} ({describe_progress(done)}).")
             if not key(step.vk):

@@ -328,6 +328,13 @@ def test_card_template_and_double_click_edit(setup, monkeypatch):
     assert QGuiApplication.clipboard().text() == "123"
     QTest.keyClick(view.search, Qt.Key_B, Qt.ControlModifier)
     assert QGuiApplication.clipboard().text() == "4111 1111 1111 1234"
+    # the row's Date button (before Code) copies the expiry as MMYY
+    row = view.row_widget(view._views.index(visa))
+    assert row.date_btn.text() == "Date" and row.date_btn.isEnabled()
+    lay = row._lay
+    assert lay.indexOf(row.date_btn) == lay.indexOf(row.third) - 1
+    row.date_btn.click()
+    assert QGuiApplication.clipboard().text() == "1229"
     view.search.clear()
     _click_row(app, view, "Visa")
     wait_for(app, lambda: False, 0.4)

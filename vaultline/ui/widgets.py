@@ -6,7 +6,7 @@ import zlib
 import pyotp
 from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QAbstractScrollArea, QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox, QLabel,
+from PySide6.QtWidgets import (QAbstractButton, QAbstractScrollArea, QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox, QLabel,
                                QPushButton, QScrollBar, QSizePolicy, QWidget)
 
 from .. import otp as otplib
@@ -223,6 +223,23 @@ class WheelGuard(QObject):
                 bar = p.horizontalScrollBar() if ev.angleDelta().y() == 0 else p.verticalScrollBar()
                 QApplication.sendEvent(bar, ev)
             return True
+        return False
+
+
+class DoubleClick(QObject):
+    """A double-click on `button` calls `action`. The first click is an ordinary click; the second
+    one is taken here, so it doesn't click the button again (Windows' double-click time)."""
+
+    def __init__(self, button: QAbstractButton, action):
+        super().__init__(button)
+        self.action = action
+        button.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):  # noqa: N802
+        if ev.type() == QEvent.MouseButtonDblClick and ev.button() == Qt.LeftButton:
+            if obj.isEnabled():
+                self.action()
+            return True  # not pressed again, so its release doesn't click it a second time
         return False
 
 

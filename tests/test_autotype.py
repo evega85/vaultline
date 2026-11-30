@@ -40,8 +40,8 @@ def texts(steps):
 # ---- sequences ------------------------------------------------------------------------------
 def test_default_sequence():
     steps = build("", E(username="alex", password="p@ss{x}"))
-    assert texts(steps) == [("text", "alex"), ("key", at.VK_TAB), ("text", "p@ss{x}"), ("key", at.VK_RETURN)]
-    assert [s.part for s in steps] == ["username", "tab", "password", "enter"]
+    assert texts(steps) == [("text", "alex"), ("key", at.VK_TAB), ("text", "p@ss{x}")]
+    assert [s.part for s in steps] == ["username", "tab", "password"]
 
 
 def test_placeholders_escapes_and_delays():
@@ -49,7 +49,7 @@ def test_placeholders_escapes_and_delays():
           custom=(CustomField("PIN", "4321", True),))
     steps = build("{username}{TAB 2}{DELAY=25}{password}{DELAY 300}{{}a{+}{}}~{S:PIN}{S:Title}{URL}{SPACE}", e)
     assert texts(steps) == [("text", "u"), ("key", 9), ("key", 9), ("gap", 25), ("text", "p"), ("delay", 300),
-                            ("text", "{a+}"), ("key", 13), ("text", "4321"), ("text", "Site"),
+                            ("text", "{a+}"), ("text", "4321"), ("text", "Site"),
                             ("text", "https://x.test"), ("key", 32)]
 
 
@@ -218,7 +218,21 @@ class FakeScreen:
 def test_types_whole_sequence():
     s = FakeScreen()
     r = s.run(build("", E(username="ab", password="pä😀")))
-    assert r.ok and "".join(s.typed) == "ab<TAB>pä😀<ENTER>"
+    assert r.ok and "".join(s.typed) == "ab<TAB>pä😀"
+
+
+def test_never_presses_enter():
+    """Fill only (owner's request): {ENTER}, ~ and line breaks in a value are never typed as Enter."""
+    s = FakeScreen()
+    steps = build("{USERNAME}{ENTER}~{TAB}{ENTER 3}{PASSWORD}", E(username="ab", password="p\nq"))
+    assert all(x.vk != 0x0D for x in steps)
+    sent = []
+    r = sendkeys.type_steps(steps + [Step("key", vk=0x0D, part="enter")], s.target,
+                            foreground=lambda: s.front, char=lambda c: sent.append(c) or True,
+                            key=lambda vk: sent.append(vk) or True, sleep=lambda _: None,
+                            modifiers=lambda: False)
+    assert r.ok and 0x0D not in sent
+    assert sendkeys.send_char("\n") and sendkeys.send_char("\r")  # nothing sent for either
 
 
 def test_stops_when_focus_moves_and_says_where():
@@ -285,7 +299,7 @@ def test_shortcut_title_match_asks_first_then_types(setup, fake_os):
     assert [v.title for v, _ in flow.picker._shown] == ["GitHub"]
     QTest.keyClick(flow.picker.search, Qt.Key_Return)
     assert wait_for(app, lambda: fake_os.typed and not flow.busy)
-    assert fake_os.typed == [(500, [("text", "alex-dev"), ("key", 9), ("text", "gh-pass"), ("key", 13)])]
+    assert fake_os.typed == [(500, [("text", "alex-dev"), ("key", 9), ("text", "gh-pass")])]
 
 
 def test_shortcut_no_match_offers_search(setup, fake_os):
@@ -370,7 +384,7 @@ def test_fill_types_into_previous_window(setup, fake_os, monkeypatch):
     view.panel.close_panel()
     QTest.keyClick(view.search, Qt.Key_V, Qt.ControlModifier | Qt.ShiftModifier)
     assert wait_for(app, lambda: fake_os.typed and not flow.busy)
-    assert fake_os.typed == [(500, [("text", "someone@example.com"), ("key", 9), ("text", "g-pass"), ("key", 13)])]
+    assert fake_os.typed == [(500, [("text", "someone@example.com"), ("key", 9), ("text", "g-pass")])]
     # the details panel's button does the same
     fake_os.typed.clear()
     view.open_details()
@@ -387,6 +401,39 @@ def test_fill_types_into_previous_window(setup, fake_os, monkeypatch):
     assert fake_os.typed[0][1][0] == ("text", "someone@example.com")
 
 
+def test_quick_buttons_click_copies_double_click_types(setup, fake_os, monkeypatch):
+    """A row's quick-access buttons: a click copies; a double-click copies (first click) and then
+    types just that value (second click; no Enter)."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QGuiApplication, QMouseEvent
+    from PySide6.QtWidgets import QApplication
+    app, win, vc, *_ = setup
+    unlock(app, win, vc)
+    flow = _flow(win)
+    monkeypatch.setattr(flow.watcher, "target", lambda: 500)
+    view = win.vault_view
+    row = view.row_widget(next(i for i, v in enumerate(view.views) if v.title == "Google"))
+    copies = []
+    row.copy_requested.connect(copies.append)
+    b = row.quick["username"]
+    QTest.mouseClick(b, Qt.LeftButton)
+    wait_for(app, lambda: False, 0.3)
+    assert copies == ["username"] and QGuiApplication.clipboard().text() == "someone@example.com"
+    assert fake_os.typed == []  # a single click only copies
+    assert "Double-click to also type" in b.toolTip()
+    # a double-click as Windows delivers it: press, release, double-click, release
+    b = row.quick["password"]
+    QTest.mouseClick(b, Qt.LeftButton)
+    pos = QPointF(b.rect().center())
+    QApplication.sendEvent(b, QMouseEvent(QMouseEvent.MouseButtonDblClick, pos, pos, Qt.LeftButton,
+                                          Qt.LeftButton, Qt.NoModifier))
+    QTest.mouseRelease(b, Qt.LeftButton)
+    assert wait_for(app, lambda: fake_os.typed and not flow.busy)
+    assert fake_os.typed == [(500, [("text", "g-pass")])]
+    assert copies == ["username", "password"]  # copied once, not again by the second click
+    assert QGuiApplication.clipboard().text() == "g-pass"
+
+
 def test_fill_in_a_password_box_types_only_the_password(setup, fake_os, monkeypatch):
     app, win, vc, *_ = setup
     unlock(app, win, vc)
@@ -396,12 +443,12 @@ def test_fill_in_a_password_box_types_only_the_password(setup, fake_os, monkeypa
     fake_os.box = "password"
     flow.fill(google)
     assert wait_for(app, lambda: fake_os.typed and not flow.busy)
-    assert fake_os.typed[-1] == (500, [("text", "g-pass"), ("key", 13)])
+    assert fake_os.typed[-1] == (500, [("text", "g-pass")])
     for box in ("text", ""):  # a username box, or can't tell: the whole login
         fake_os.box = box
         flow.fill(google)
         assert wait_for(app, lambda: len(fake_os.typed) == (2 if box == "text" else 3) and not flow.busy)
-        assert fake_os.typed[-1][1] == [("text", "someone@example.com"), ("key", 9), ("text", "g-pass"), ("key", 13)]
+        assert fake_os.typed[-1][1] == [("text", "someone@example.com"), ("key", 9), ("text", "g-pass")]
 
 
 def test_fill_one_field_from_the_panel_icons(setup, fake_os, monkeypatch):
@@ -531,6 +578,9 @@ def test_real_typing_into_qlineedit(tmp_path):
         assert box() == "password"
         r = sendkeys.type_steps(build("{PASSWORD}{ENTER}", entry), hwnd)
         assert r.ok, r.message
+        time.sleep(0.3)
+        assert lines.empty(), "Auto-Type pressed Enter"  # fill only
+        sendkeys.send_vk(sendkeys.VK_RETURN)  # the test submits its own window
         assert lines.get(timeout=10) == repr(("user.name", "pässwörd😀 {x}%~"))
     finally:
         proc.kill()

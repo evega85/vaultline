@@ -322,6 +322,7 @@ class VaultView(QWidget):
             row.set_compact(self.compact)
             row.copy_requested.connect(lambda kind, it=item: self._row_copy(it, kind))
             row.fill_requested.connect(lambda it=item: self._row_fill(it))
+            row.fill_field_requested.connect(lambda field, it=item: self._row_fill(it, field))
             row.set_fill_target(self.fill_target)
             self.list.setItemWidget(item, row)
             self._rows[i] = row
@@ -667,9 +668,13 @@ class VaultView(QWidget):
         self.list.setCurrentItem(item)
         self.copy_requested.emit(kind, self._views[self.list.row(item)])
 
-    def _row_fill(self, item: QListWidgetItem) -> None:
+    def _row_fill(self, item: QListWidgetItem, field: str = "") -> None:
         self.list.setCurrentItem(item)
-        self.fill_requested.emit(self._views[self.list.row(item)])
+        v = self._views[self.list.row(item)]
+        if field:
+            self.fill_field_requested.emit(v, field)
+        else:
+            self.fill_requested.emit(v)
 
     def _edit_row(self, row: int) -> None:
         if 0 <= row < len(self._views):
@@ -688,7 +693,7 @@ class VaultView(QWidget):
             m.exec(self.list.viewport().mapToGlobal(pos))
             return
         items = (("Copy card number", "card_number", v.card_number), ("Copy password", "password", v.password),
-                 ("Copy card code", "card_code", v.card_code), ("Copy URL", "url", v.url)) if v.is_card else             (("Copy username", "username", v.username), ("Copy password", "password", v.password),
+                 ("Copy expiry date (MMYY)", "card_expiry", v.card_expiry), ("Copy card code", "card_code", v.card_code), ("Copy URL", "url", v.url)) if v.is_card else             (("Copy username", "username", v.username), ("Copy password", "password", v.password),
              ("Copy one-time code", "otp", v.totp), ("Copy URL", "url", v.url))
         for text, kind, ok in items:
             a = QAction(text, m)
