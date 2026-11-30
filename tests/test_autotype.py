@@ -401,12 +401,13 @@ def test_fill_types_into_previous_window(setup, fake_os, monkeypatch):
     assert fake_os.typed[0][1][0] == ("text", "someone@example.com")
 
 
-def test_quick_buttons_click_copies_double_click_types(setup, fake_os, monkeypatch):
-    """A row's quick-access buttons: a click copies; a double-click copies (first click) and then
-    types just that value (second click; no Enter)."""
+def test_quick_buttons_copy_and_fill_by_setting(setup, fake_os, monkeypatch):
+    """A row's quick-access buttons: a click copies. Settings' quick_fill picks what also types just
+    that value (never Enter): a long press (default, no copy), a double-click (copies first), or off."""
     from PySide6.QtCore import QPointF
     from PySide6.QtGui import QGuiApplication, QMouseEvent
     from PySide6.QtWidgets import QApplication
+    from vaultline.ui.entry_row import EntryRow
     app, win, vc, *_ = setup
     unlock(app, win, vc)
     flow = _flow(win)
@@ -415,23 +416,63 @@ def test_quick_buttons_click_copies_double_click_types(setup, fake_os, monkeypat
     row = view.row_widget(next(i for i, v in enumerate(view.views) if v.title == "Google"))
     copies = []
     row.copy_requested.connect(copies.append)
-    b = row.quick["username"]
-    QTest.mouseClick(b, Qt.LeftButton)
+
+    def hold(b):
+        QTest.mousePress(b, Qt.LeftButton)
+        wait_for(app, lambda: False, 0.7)  # past HOLD_MS
+        QTest.mouseRelease(b, Qt.LeftButton)
+
+    def double(b):  # as Windows delivers it: press, release, double-click, release
+        QTest.mouseClick(b, Qt.LeftButton)
+        pos = QPointF(b.rect().center())
+        QApplication.sendEvent(b, QMouseEvent(QMouseEvent.MouseButtonDblClick, pos, pos, Qt.LeftButton,
+                                              Qt.LeftButton, Qt.NoModifier))
+        QTest.mouseRelease(b, Qt.LeftButton)
+
+    def typed_now(n):
+        assert wait_for(app, lambda: len(fake_os.typed) == n and not flow.busy)
+
+    # default: long press
+    assert win.config.quick_fill == "hold" and EntryRow.quick_fill == "hold"
+    user, pw = row.quick["username"], row.quick["password"]
+    assert "Long press to type" in pw.toolTip()
+    QTest.mouseClick(user, Qt.LeftButton)
     wait_for(app, lambda: False, 0.3)
     assert copies == ["username"] and QGuiApplication.clipboard().text() == "someone@example.com"
-    assert fake_os.typed == []  # a single click only copies
-    assert "Double-click to also type" in b.toolTip()
-    # a double-click as Windows delivers it: press, release, double-click, release
-    b = row.quick["password"]
-    QTest.mouseClick(b, Qt.LeftButton)
-    pos = QPointF(b.rect().center())
-    QApplication.sendEvent(b, QMouseEvent(QMouseEvent.MouseButtonDblClick, pos, pos, Qt.LeftButton,
-                                          Qt.LeftButton, Qt.NoModifier))
-    QTest.mouseRelease(b, Qt.LeftButton)
-    assert wait_for(app, lambda: fake_os.typed and not flow.busy)
+    assert fake_os.typed == []  # a click only copies
+    hold(pw)
+    typed_now(1)
     assert fake_os.typed == [(500, [("text", "g-pass")])]
-    assert copies == ["username", "password"]  # copied once, not again by the second click
-    assert QGuiApplication.clipboard().text() == "g-pass"
+    assert copies == ["username"]  # a long press doesn't copy
+    double(pw)  # not the gesture in this mode: just two copies
+    wait_for(app, lambda: False, 0.3)
+    assert len(fake_os.typed) == 1 and copies[1:] == ["password", "password"]
+
+    # double-click, set in Settings: existing rows follow straight away
+    copies.clear()
+    win.open_settings()
+    page = win.settings_page
+    page.quick_fill.setCurrentIndex(page.quick_fill.findData("double"))
+    win.close_settings()
+    assert win.config.quick_fill == "double"
+    assert "Double-click to also type" in pw.toolTip()
+    double(pw)
+    typed_now(2)
+    assert fake_os.typed[-1] == (500, [("text", "g-pass")])
+    assert copies == ["password"]  # copied once, by the first click only
+    hold(pw)  # not the gesture in this mode: an ordinary click
+    wait_for(app, lambda: False, 0.3)
+    assert len(fake_os.typed) == 2 and copies == ["password", "password"]
+
+    # off: clicks only copy
+    copies.clear()
+    view.set_quick_fill("off")
+    assert pw.toolTip() == "Copy password (Enter / Ctrl+C)"
+    hold(pw)
+    double(pw)
+    wait_for(app, lambda: False, 0.3)
+    assert len(fake_os.typed) == 2 and set(copies) == {"password"}
+    view.set_quick_fill("hold")
 
 
 def test_fill_in_a_password_box_types_only_the_password(setup, fake_os, monkeypatch):

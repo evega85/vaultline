@@ -7,20 +7,24 @@ from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 from .. import icons, theme
 from ..vault import EntryView
-from .widgets import Avatar, DoubleClick, ElidedLabel, OtpButton
+from .widgets import Avatar, ElidedLabel, OtpButton, QuickFill
 
 ROW_HEIGHT = 58
 COMPACT_ROW_HEIGHT = 48
 
-# what a double-clicked quick button types: AutoTypeFlow.fill's one-field names and identity.fill_options tokens
+# what a quick button types on a long press or double-click (Settings): AutoTypeFlow.fill's one-field names and identity.fill_options tokens
 FILL_FIELD = {"username": "username", "password": "password", "otp": "otp",
               "card_number": "card_number:digits", "card_code": "card_code:as", "card_expiry": "card_expiry:MMYY"}
+
+QUICK_TIPS = {"hold": "Long press to type it into the box you were in",
+              "double": "Double-click to also type it into the box you were in"}
 
 
 class EntryRow(QWidget):
     copy_requested = Signal(str)   # "username" | "password" | "otp"
     fill_requested = Signal()      # type this entry into the window you came from
-    fill_field_requested = Signal(str)  # a quick button double-clicked: type just that field (AutoTypeFlow.fill)
+    fill_field_requested = Signal(str)  # a quick button's fill gesture: type just that field (AutoTypeFlow.fill)
+    quick_fill = "hold"  # Settings' quick_fill for every row: "hold", "double" or "off" (VaultView.set_quick_fill)
 
     def __init__(self, view: EntryView, pixmap: QPixmap | None = None, parent: QWidget | None = None,
                  shared: list[str] | None = None):
@@ -126,11 +130,22 @@ class EntryRow(QWidget):
         self.setFixedHeight(ROW_HEIGHT)
 
     def _quick(self, b: QPushButton, kind: str) -> None:
-        """A quick-access button: a click copies, a double-click also types just that value (fill only)."""
+        """A quick-access button: a click copies; a long press or double-click (Settings) types just
+        that value (fill only)."""
         b.clicked.connect(lambda: self.copy_requested.emit(kind))
-        DoubleClick(b, lambda: self.fill_field_requested.emit(FILL_FIELD[kind]))
-        b.setToolTip(b.toolTip() + "\nDouble-click to also type it into the box you were in")
+        QuickFill(b, lambda: self.fill_field_requested.emit(FILL_FIELD[kind]), lambda: EntryRow.quick_fill)
+        b.setProperty("copy_tip", b.toolTip())
         self.quick[kind] = b
+        self._quick_tip(b)
+
+    def _quick_tip(self, b: QPushButton) -> None:
+        extra = QUICK_TIPS.get(EntryRow.quick_fill, "")
+        b.setToolTip(b.property("copy_tip") + (f"\n{extra}" if extra else ""))
+
+    def update_quick_tips(self) -> None:
+        """The fill setting changed: say the new gesture in the tooltips."""
+        for b in self.quick.values():
+            self._quick_tip(b)
 
     def set_fill_target(self, title: str) -> None:
         """Tooltip naming the window Fill types into (a page title: never shown as HTML)."""

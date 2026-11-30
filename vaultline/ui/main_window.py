@@ -107,6 +107,7 @@ class MainWindow(QMainWindow):
         self._drag_start = (0, 0)  # (width, palette height) when a drag began
         self._icons_running = False
         self._icons_asked = False  # True when the user asked for icons (vs. the automatic fetch on save)
+        self._icons_count = (0, 0)  # last icon progress (done, total), for a Settings page opened mid-way
 
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(icons.app_icon())
@@ -1041,7 +1042,9 @@ class MainWindow(QMainWindow):
         page.change_master.connect(self._change_master)
         page.pin_toggled.connect(self._pin_toggled)
         page.change_pin.connect(self._set_pin)
-        page.download_icons.connect(lambda missing: (self.close_settings(), self._download_icons(missing)))
+        page.download_icons.connect(self._download_icons)  # Settings stays open, its icon section greyed out
+        if self._icons_running:
+            page.set_icons_busy(*self._icons_count)
         page.done.connect(self.close_settings)
         page.open_database.connect(self.open_other_database)
         page.close_database.connect(self.close_database)
@@ -1053,6 +1056,7 @@ class MainWindow(QMainWindow):
 
     def _apply_suggest(self) -> None:
         self.vault_view.suggest = self.config.autotype_suggest
+        self.vault_view.set_quick_fill(self.config.quick_fill)
         self.vault_view.set_fill_target(self.vault_view.fill_target)
 
     def close_settings(self) -> None:
@@ -1218,6 +1222,9 @@ class MainWindow(QMainWindow):
             self.toast.show_message("No icons to fetch", "entries need a website URL", "info")
 
     def _on_icon_progress(self, done: int, total: int) -> None:
+        self._icons_count = (done, total)
+        if self.settings_page is not None:
+            self.settings_page.set_icons_busy(done, total)
         if total:
             self._icons_running = True
             self.vault_view.set_status(f"Downloading website icons  {done}/{total}", theme.ACCENT_SOFT)

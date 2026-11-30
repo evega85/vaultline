@@ -10,11 +10,15 @@ Windows minimum window size, which a window with a frame (the main window) alway
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt, Signal
+import sys
+import time
+
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QMenu, QWidget
 
 from .. import icons, theme
+from ..config import DATA_DIR
 from .frameless import available as native_available
 
 ICON_SIZE = 48      # logical px; the same height as the palette's bar
@@ -23,6 +27,45 @@ EDGE_GAP = 6        # distance kept from a side or bottom edge it sticks to; the
                     # like the bar it grows into
 RADIUS = 8          # Windows 11's rounded window corner, as on the palette
 DRAG_START = 4      # px the mouse must move before a press becomes a drag
+HEAL_MS = 5000      # while shown, check this often that the window still has the right size
+HEAL_LOG = DATA_DIR / "icon.log"  # one line per repair: sizes and scale only
+WM_DISPLAYCHANGE, WM_DPICHANGED = 0x007E, 0x02E0
+
+
+def _window_size(hwnd: int) -> tuple[int, int] | None:
+    """The window's real size in physical pixels (Windows), or None."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        r = wintypes.RECT()
+        if not ctypes.windll.user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(r)):
+            return None
+        return r.right - r.left, r.bottom - r.top
+    except Exception:
+        return None
+
+
+def _set_window_size(hwnd: int, w: int, h: int) -> None:
+    """Resize in physical pixels, keeping its place, order and focus (SWP_NOMOVE|NOZORDER|NOACTIVATE)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        ctypes.windll.user32.SetWindowPos(wintypes.HWND(hwnd), None, 0, 0, w, h, 0x0002 | 0x0004 | 0x0010)
+    except Exception:
+        pass
+
+
+def _log(line: str) -> None:
+    try:
+        HEAL_LOG.parent.mkdir(parents=True, exist_ok=True)
+        if HEAL_LOG.exists() and HEAL_LOG.stat().st_size > 64 * 1024:
+            HEAL_LOG.replace(HEAL_LOG.with_name(HEAL_LOG.name + ".1"))
+        with open(HEAL_LOG, "a", encoding="utf-8") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{line}\n")
+    except OSError:
+        pass
 
 
 def snap_point(pos: QPoint, size: int, area: QRect, snap: int = SNAP, gap: int = EDGE_GAP) -> QPoint:
@@ -89,6 +132,54 @@ class FloatingIcon(QWidget):
         self._grab = QPoint()
         self._dragging = False
         self._hover = False
+        # Screens with different scaling (or waking up) can leave the window at its old physical size
+        # with the tile drawn too big and the rest black: check and repair (owner's report, 2026-11-30).
+        self._heal_timer = QTimer(self, interval=HEAL_MS)
+        self._heal_timer.timeout.connect(self.heal)
+
+    # ---- screen scaling ------------------------------------------------------------
+    def heal(self, why: str = "check") -> bool:
+        """Make the window's physical size match ICON_SIZE at its screen's scaling, then redraw.
+        True when it had to be resized."""
+        if not self.isVisible():
+            return False
+        self.setFixedSize(ICON_SIZE, ICON_SIZE)
+        fixed = False
+        size = _window_size(int(self.winId()))
+        if size is not None:
+            dpr = self.devicePixelRatioF()
+            want = round(ICON_SIZE * dpr)
+            if abs(size[0] - want) > 1 or abs(size[1] - want) > 1:
+                _set_window_size(int(self.winId()), want, want)
+                _log(f"{why}: {size[0]}x{size[1]} -> {want}x{want} at {dpr:g}x")
+                fixed = True
+        self.update()
+        return fixed
+
+    def _heal_soon(self, why: str) -> None:
+        QTimer.singleShot(250, lambda: self.heal(why))  # after Qt has finished its own move/rescale
+
+    def event(self, e) -> bool:
+        t = e.type()
+        if t in (getattr(QEvent, "DevicePixelRatioChange", None), QEvent.ScreenChangeInternal):
+            self._heal_soon("scale" if t != QEvent.ScreenChangeInternal else "screen")
+        return super().event(e)
+
+    def nativeEvent(self, kind, message):  # noqa: N802
+        if sys.platform == "win32" and kind == b"windows_generic_MSG":
+            try:
+                import ctypes
+                from ctypes import wintypes
+                msg = wintypes.MSG.from_address(int(message))
+                if msg.message in (WM_DPICHANGED, WM_DISPLAYCHANGE):
+                    self._heal_soon("dpi" if msg.message == WM_DPICHANGED else "display")
+            except Exception:
+                pass
+        return super().nativeEvent(kind, message)
+
+    def hideEvent(self, e) -> None:  # noqa: N802
+        self._heal_timer.stop()
+        super().hideEvent(e)
 
     # ---- state -----------------------------------------------------------------
     def set_locked(self, locked: bool) -> None:
@@ -106,6 +197,8 @@ class FloatingIcon(QWidget):
     # ---- drawing -----------------------------------------------------------------
     def showEvent(self, e) -> None:  # noqa: N802
         super().showEvent(e)
+        self._heal_timer.start()
+        self._heal_soon("show")
         if self._native:
             try:
                 import ctypes
@@ -148,7 +241,7 @@ class FloatingIcon(QWidget):
 
     def enterEvent(self, _e) -> None:  # noqa: N802
         self._hover = True
-        self.update()
+        self.heal("hover")  # about to be clicked: make sure it's whole
 
     def leaveEvent(self, _e) -> None:  # noqa: N802
         self._hover = False

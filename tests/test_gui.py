@@ -185,6 +185,31 @@ def test_external_change_reloads_and_keeps_search(setup):
     shot(win, "6-reloaded")
 
 
+def test_slow_drive_never_blocks_the_window(setup, monkeypatch):
+    """On a network drive (rclone) looking at a file can wait for the cloud: the file check runs off the
+    window's thread, one at a time, and an outside change is still picked up."""
+    import time
+    from vaultline import controller as ctlmod
+    app, win, vc, clip, db = setup
+    unlock(app, win, vc)
+    real = ctlmod.VaultController._stat_of
+    calls = []
+
+    def slow(path):
+        calls.append(path)
+        time.sleep(1.5)
+        return real(path)
+    monkeypatch.setattr(ctlmod.VaultController, "_stat_of", staticmethod(slow))
+    t = time.monotonic()
+    vc._check_disk()
+    vc._check_disk()  # while one runs: queued, not a second thread
+    assert time.monotonic() - t < 0.5 and vc._stat_busy and len(calls) <= 1
+    phone = PyKeePass(str(db), password=PW)
+    phone.add_entry(phone.root_group, "Slow Drive Entry", "u", "p")
+    phone.save()
+    assert wait_for(app, lambda: any(v.title == "Slow Drive Entry" for v in win.vault_view._views), 30)
+
+
 def test_add_dialog_saves(setup, monkeypatch):
     app, win, vc, clip, db = setup
     unlock(app, win, vc)
@@ -674,6 +699,29 @@ def test_icon_style(app):
     assert icon_style(icon("transparent", "#f5a623")) == "plain"  # bright logo, no background
     assert icon_style(icon("transparent", "#111111")) == "tile"   # dark logo: keeps a light tile
     assert icon_style(icon("#ffffff", "#1877f2")) == "opaque"     # brings its own square
+
+
+def test_icon_download_keeps_settings_open(setup, monkeypatch):
+    """Downloading icons from Settings keeps the page open: its icon section is greyed out with
+    progress, and comes back when it's done (owner's request, 2026-11-29). No network: the controller is faked."""
+    app, win, vc, clip, db = setup
+    unlock(app, win, vc)
+    asked = []
+    monkeypatch.setattr(vc, "download_icons", lambda todo: asked.append(len(todo)) or len(todo))
+    win.open_settings()
+    page = win.settings_page
+    page.icons_missing.click()
+    assert win.settings_page is page and win.stack.currentWidget() is page and asked
+    vc.icon_progress.emit(1, 3)
+    assert not page.icons_missing.isEnabled() and not page.icons_again.isEnabled()
+    assert not page.icons_auto.isEnabled() and page.icons_status.text() == "Downloading icons  1/3"
+    win.close_settings()
+    win.open_settings()  # reopened mid-way: still greyed out
+    page = win.settings_page
+    assert not page.icons_missing.isEnabled() and "1/3" in page.icons_status.text()
+    vc.icon_progress.emit(0, 0)  # finished, nothing found
+    assert page.icons_missing.isEnabled() and page.icons_auto.isEnabled() and page.icons_status.isHidden()
+    win.close_settings()
 
 
 def test_settings_numbers_and_tray_follow_settings(setup):

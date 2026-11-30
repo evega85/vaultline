@@ -248,3 +248,26 @@ def test_rescaled_while_hidden_stays_the_icon(setup, monkeypatch):
     win.resize(800, win.height())            # the user pulling it wider still makes a normal window
     app.processEvents()
     assert not win.icon_mode and not win.compact
+
+
+def test_icon_repairs_a_stale_size(setup, monkeypatch, tmp_path):
+    """Screens with different scaling can leave the icon's window at its old physical size (the tile
+    drawn too big, the rest black): it's resized to match its screen's scaling and logged (2026-11-30)."""
+    from vaultline.ui import floating_icon as fi
+    app, win, vc, clip, db = setup
+    unlock(app, win, vc)
+    win.enter_icon_mode()
+    icon = win.icon
+    assert icon.isVisible()
+    monkeypatch.setattr(fi, "HEAL_LOG", tmp_path / "icon.log")
+    monkeypatch.setattr(icon, "devicePixelRatioF", lambda: 2.0)
+    real = {"size": (60, 60)}  # still the 125% size on a 200% screen
+    resized = []
+    monkeypatch.setattr(fi, "_window_size", lambda hwnd: real["size"])
+    monkeypatch.setattr(fi, "_set_window_size", lambda hwnd, w, h: (resized.append((w, h)), real.update(size=(w, h))))
+    assert icon.heal("dpi") and resized == [(96, 96)]
+    assert "dpi: 60x60 -> 96x96 at 2x" in (tmp_path / "icon.log").read_text(encoding="utf-8")
+    assert not icon.heal() and resized == [(96, 96)]  # right size now: left alone
+    real["size"] = (60, 60)
+    QApplication.sendEvent(icon, QEvent(QEvent.Enter))  # hovering repairs it too
+    assert resized == [(96, 96), (96, 96)]

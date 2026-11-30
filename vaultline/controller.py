@@ -12,6 +12,7 @@ Snapshot, and every change is sent to the database that owns the entry or folder
 from __future__ import annotations
 
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -74,6 +75,7 @@ class VaultController(QObject):
 
     _done = Signal(int, str, object)        # generation, kind, payload (worker -> UI thread)
     _icon_one = Signal(int, str, object)    # generation, entry uuid, png bytes or None
+    _stats = Signal(object, object)         # {key: (path, stat or None)}, {path: exists} (stat thread -> UI)
 
     def __init__(self, config: Config, parent: QObject | None = None):
         super().__init__(parent)
@@ -102,6 +104,9 @@ class VaultController(QObject):
         self._sync_failures = 0
 
         self._done.connect(self._on_done)
+        self._stats.connect(self._on_stats)
+        self._stat_busy = False   # a file check is running (one at a time; a hung network drive can't pile them up)
+        self._stat_again = False  # asked for another check while one was running
         self._icon_one.connect(self._on_icon)
         self._fs = QFileSystemWatcher(self)
         self._fs.fileChanged.connect(self._poke)
@@ -727,13 +732,13 @@ class VaultController(QObject):
         if drop:
             self._fs.removePaths(drop)
 
-    def _current_stat(self, key: str) -> tuple[int, int] | None:
-        path = self._paths().get(key)
+    @staticmethod
+    def _stat_of(path: str) -> tuple[int, int] | None:
         try:
-            st = os.stat(path) if path else None
+            st = os.stat(path)
         except OSError:
             return None
-        return (st.st_mtime_ns, st.st_size) if st else None
+        return (st.st_mtime_ns, st.st_size)
 
     def _remember_stat(self, key: str) -> None:
         """After opening or saving: have the next check read the file and compare its contents. Taking
@@ -743,19 +748,51 @@ class VaultController(QObject):
     @Slot(str)
     def _poke(self, _path: str = "") -> None:
         if self.is_unlocked:
-            for p in self._paths().values():
-                p = str(p)
-                if p not in self._fs.files() and os.path.exists(p):
-                    self._fs.addPath(p)  # replaced files drop out of the watch list
             self._debounce.start()
 
     @Slot()
     def _check_disk(self) -> None:
+        """Look at the files' time and size on a short-lived thread, never on the window's: on a network
+        drive (rclone) a look can wait for the cloud, and on a bad connection for seconds."""
         if not self.is_unlocked:
             return
-        for key, vault in self._vaults().items():
-            st = self._current_stat(key)
-            if st is None or st == self._stat.get(key):
-                continue
-            self._stat[key] = st
-            self._submit("reload", vault.reload_if_changed, (key,))
+        if self._stat_busy:
+            self._stat_again = True
+            return
+        paths = {k: str(p) for k, p in self._paths().items()}
+        if not paths:
+            return
+        self._stat_busy = True
+
+        def run():
+            stats, exists = {}, {}
+            try:
+                for key, path in paths.items():
+                    st = self._stat_of(path)
+                    stats[key] = (path, st)
+                    exists[path] = st is not None
+            finally:
+                try:
+                    self._stats.emit(stats, exists)
+                except RuntimeError:  # the app closed while a slow drive answered
+                    pass
+        threading.Thread(target=run, name="vaultline-stat", daemon=True).start()
+
+    @Slot(object, object)
+    def _on_stats(self, stats: dict, exists: dict) -> None:
+        self._stat_busy = False
+        if self.is_unlocked:
+            for path, there in exists.items():
+                if there and path not in self._fs.files():
+                    self._fs.addPath(path)  # replaced files drop out of the watch list
+            vaults, paths = self._vaults(), {k: str(p) for k, p in self._paths().items()}
+            for key, (path, st) in stats.items():
+                if paths.get(key) != path or key not in vaults:
+                    continue  # closed or replaced while we looked
+                if st is None or st == self._stat.get(key):
+                    continue
+                self._stat[key] = st
+                self._submit("reload", vaults[key].reload_if_changed, (key,))
+        if self._stat_again:
+            self._stat_again = False
+            self._debounce.start()

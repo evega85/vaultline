@@ -4,7 +4,7 @@ from __future__ import annotations
 import zlib
 
 import pyotp
-from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QAbstractScrollArea, QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox, QLabel,
                                QPushButton, QScrollBar, QSizePolicy, QWidget)
@@ -226,17 +226,36 @@ class WheelGuard(QObject):
         return False
 
 
-class DoubleClick(QObject):
-    """A double-click on `button` calls `action`. The first click is an ordinary click; the second
-    one is taken here, so it doesn't click the button again (Windows' double-click time)."""
+HOLD_MS = 500  # how long a long press is
 
-    def __init__(self, button: QAbstractButton, action):
+
+class QuickFill(QObject):
+    """A second action on a button besides its click, chosen by `mode()` each time (Settings):
+    "hold": pressing for HOLD_MS calls `action` instead of the click (letting go then doesn't click);
+    "double": a double-click calls `action`; its first click is an ordinary click, the second is taken
+    here so it doesn't click again; "off": nothing extra."""
+
+    def __init__(self, button: QAbstractButton, action, mode):
         super().__init__(button)
-        self.action = action
+        self.button, self.action, self.mode = button, action, mode
+        self.timer = QTimer(self, singleShot=True, interval=HOLD_MS)
+        self.timer.timeout.connect(self._held)
         button.installEventFilter(self)
 
+    def _held(self) -> None:
+        if self.button.isDown() and self.mode() == "hold":
+            self.button.setDown(False)  # a button that isn't down doesn't emit clicked on release
+            self.action()
+
     def eventFilter(self, obj, ev):  # noqa: N802
-        if ev.type() == QEvent.MouseButtonDblClick and ev.button() == Qt.LeftButton:
+        t = ev.type()
+        mode = self.mode()
+        if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+            if mode == "hold" and obj.isEnabled():
+                self.timer.start()
+        elif t in (QEvent.MouseButtonRelease, QEvent.Leave, QEvent.Hide):
+            self.timer.stop()
+        elif t == QEvent.MouseButtonDblClick and ev.button() == Qt.LeftButton and mode == "double":
             if obj.isEnabled():
                 self.action()
             return True  # not pressed again, so its release doesn't click it a second time

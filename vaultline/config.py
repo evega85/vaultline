@@ -53,6 +53,7 @@ class Config:
     autotype_hotkey_enabled: bool = False  # a global shortcut types the matching login into the window in front
     autotype_hotkey: str = "Ctrl+Alt+A"
     autotype_suggest: bool = True  # quick box lists the logins for the window you came from
+    quick_fill: str = "hold"       # a row's quick buttons type their value on: "hold", "double" (click) or "off"
     newlogin_hotkey_enabled: bool = False  # a global shortcut makes a new login for the window in front
     newlogin_hotkey: str = "Ctrl+Alt+N"
     default_profile_uuid: str = ""   # sign-up profile whose email new logins use (hex UUID)

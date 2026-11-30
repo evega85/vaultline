@@ -379,6 +379,12 @@ class VaultView(QWidget):
         self.search.clear()
         self.search.blockSignals(False)
 
+    def set_quick_fill(self, mode: str) -> None:
+        """Settings' quick_fill: how a row's copy buttons also type ("hold", "double" or "off")."""
+        EntryRow.quick_fill = mode if mode in ("hold", "double", "off") else "hold"
+        for row in self._rows.values():
+            row.update_quick_tips()
+
     def set_fill_target(self, title: str) -> None:
         self.fill_target = title
         self._update_suggestions()

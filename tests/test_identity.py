@@ -94,7 +94,7 @@ def test_card_options():
     assert opts(v, "card_expiry") == {"MM/YY": "03/28", "MMYY (no slash)": "0328", "MM/YYYY": "03/2028",
                                       "Month (MM)": "03", "Year (YY)": "28", "Year (YYYY)": "2028"}
     assert idlib.fill_options(V(), "card_expiry") == []
-    # the tokens a double-clicked quick-access button on a card row types
+    # the tokens a quick-access button on a card row types
     from vaultline.ui.entry_row import FILL_FIELD
     typed = {k: idlib.fill_value(v, t) for k, t in FILL_FIELD.items() if k.startswith("card_")}
     assert typed == {"card_number": "5500000000000004", "card_code": "321", "card_expiry": "0328"}

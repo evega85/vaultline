@@ -174,8 +174,9 @@ class SettingsPage(QWidget):
         self.autotype_keys.keySequenceChanged.connect(self._check_hotkey)
         lay.addLayout(_row(self.autotype_on, self.autotype_keys))
         self.autotype_hint = _hint(
-            "Finds the entry for the window in front and types its username, Tab, password and Enter "
-            "(or the entry's own Auto-Type settings from KeePass). A match on the page title is shown "
+            "Finds the entry for the window in front and types its username, Tab and password "
+            "(or the entry's own Auto-Type settings from KeePass). It never presses Enter: you check "
+            "and submit the form yourself. A match on the page title is shown "
             "for you to confirm first. Or pick an entry here and press Fill (Ctrl+Shift+V) to type it "
             "into the window you came from.")
         lay.addWidget(self.autotype_hint)
@@ -184,6 +185,14 @@ class SettingsPage(QWidget):
         lay.addWidget(self.autotype_suggest)
         lay.addWidget(_hint("Open the quick search from a login page and its matching logins are already "
                             "listed. Nothing is typed until you press Fill."))
+        self.quick_fill = QComboBox()
+        for text, value in (("Long press", "hold"), ("Double-click", "double"), ("Off", "off")):
+            self.quick_fill.addItem(text, value)
+        self.quick_fill.setCurrentIndex(max(0, self.quick_fill.findData(config.quick_fill)))
+        lay.addLayout(_row(QLabel("Type from the list's copy buttons"), self.quick_fill))
+        lay.addWidget(_hint("A click on User, Pass, Code or the one-time code copies it. Long press "
+                            "(hold for half a second) or double-click also types just that value into the box "
+                            "you were in. A double-click copies it first; a long press doesn't."))
         root.addWidget(box)
 
         # New login for a sign-up page
@@ -274,14 +283,18 @@ class SettingsPage(QWidget):
         self.icons_auto = QCheckBox("Fetch the icon when I save an entry with a URL")
         self.icons_auto.setChecked(config.auto_download_icons)
         lay.addWidget(self.icons_auto)
-        missing = QPushButton("Download missing")
+        missing = self.icons_missing = QPushButton("Download missing")
         missing.clicked.connect(lambda: self.download_icons.emit(True))
-        again = QPushButton("Re-download all")
+        again = self.icons_again = QPushButton("Re-download all")
         again.setObjectName("Ghost")
         again.clicked.connect(lambda: self.download_icons.emit(False))
         r = QHBoxLayout()
         r.addWidget(missing)
         r.addWidget(again)
+        self.icons_status = QLabel()
+        self.icons_status.setObjectName("Muted")
+        self.icons_status.hide()
+        r.addWidget(self.icons_status)
         r.addStretch()
         lay.addLayout(r)
         lay.addWidget(_hint("Icons come straight from each website and are saved inside the database."))
@@ -453,6 +466,15 @@ class SettingsPage(QWidget):
             return
         self._pw_example()
 
+    def set_icons_busy(self, done: int = 0, total: int = 0) -> None:
+        """Icons downloading (total > 0): the section's controls are greyed out and show progress;
+        the rest of Settings stays usable."""
+        busy = total > 0
+        for w in (self.icons_missing, self.icons_again, self.icons_auto):
+            w.setEnabled(not busy)
+        self.icons_status.setText(f"Downloading icons  {done}/{total}" if busy else "")
+        self.icons_status.setVisible(busy)
+
     def _pw_example(self, *_args) -> None:
         on = {b.property("attr"): b.isChecked() for b in self.pw_sets}
         self.pw_example.setText("Example:  " + passgen.generate(self.pw_length.value(), on["pw_upper"],
@@ -470,6 +492,7 @@ class SettingsPage(QWidget):
             c.hotkey = self.hotkey_text()
         c.autotype_hotkey_enabled = self.autotype_on.isChecked()
         c.autotype_suggest = self.autotype_suggest.isChecked()
+        c.quick_fill = self.quick_fill.currentData()
         if hotkey.parse(self.autotype_text()) is not None:
             c.autotype_hotkey = self.autotype_text()
         c.newlogin_hotkey_enabled = self.newlogin_on.isChecked()
