@@ -329,7 +329,22 @@ def _choices(view, field: str) -> list[tuple[str, str, str]]:
         return [("as", holder, holder)] if holder else []
     if field == "card_expiry":
         return [(tok, _EXPIRY_LABELS[tok], val) for tok, val in _expiry_values(view)]
+    if field.startswith(CUSTOM_PREFIX):  # a custom field the details panel shows (view.custom has no
+        key = field[len(CUSTOM_PREFIX):]  # internal ones); labelled by its name, never its value
+        f = next((f for f in view.custom if f.key == key), None)
+        val = f.value.strip() if f is not None else ""
+        if not val or "{REF:" in val.upper():  # references are resolved when read: never typed raw
+            return []
+        return [("as", key, val)]
     return []
+
+
+CUSTOM_PREFIX = "custom:"  # fill token for a custom field: "custom:<field name>:as"
+
+
+def custom_fill(key: str) -> str:
+    """The fill_options field name for the custom field `key`."""
+    return CUSTOM_PREFIX + key
 
 
 def fill_options(view, field: str) -> list[tuple[str, str]]:
@@ -348,6 +363,8 @@ def fill_value(view, token: str) -> str:
 def fill_part(token: str) -> str:
     """A name for the field a token types, for "stopped partway through the ..." (never a value)."""
     field = token.rpartition(":")[0]
+    if field.startswith(CUSTOM_PREFIX):
+        return field[len(CUSTOM_PREFIX):]
     if field == "name":
         return "full name"
     if field in LABELS:

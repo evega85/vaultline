@@ -271,3 +271,21 @@ def test_icon_repairs_a_stale_size(setup, monkeypatch, tmp_path):
     real["size"] = (60, 60)
     QApplication.sendEvent(icon, QEvent(QEvent.Enter))  # hovering repairs it too
     assert resized == [(96, 96), (96, 96)]
+
+
+def test_icon_goes_back_after_windows_moves_it(setup, monkeypatch, tmp_path):
+    """A screen sleeping/waking or changing scaling moves windows; the icon drifted left and stayed
+    there. The repair puts it back where the user dropped it (owner's report, 2026-11-30)."""
+    from vaultline.ui import floating_icon as fi
+    app, win, vc, clip, db = setup
+    monkeypatch.setattr(fi, "HEAL_LOG", tmp_path / "icon.log")
+    unlock(app, win, vc)
+    win.enter_icon_mode()
+    icon = win.icon
+    home = icon.pos()
+    icon.move(home - QPoint(300, 0))  # what Windows did
+    assert icon.go_home("display") and icon.pos() == home
+    assert "display: moved back" in (tmp_path / "icon.log").read_text(encoding="utf-8")
+    assert not icon.go_home()  # already there: left alone
+    icon.move(home + QPoint(1, 1))
+    assert not icon.go_home()  # scaling rounding: left alone

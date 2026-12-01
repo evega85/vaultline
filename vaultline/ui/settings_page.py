@@ -11,7 +11,7 @@ from PySide6.QtGui import QDesktopServices, QKeyEvent, QKeySequence
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout, QKeySequenceEdit, QLabel, QMenu, QPushButton,
                                QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
-from .. import autostart, hotkey, icons, passgen, theme
+from .. import autostart, hotkey, icons, passgen, startmenu, theme, __version__
 from .widgets import mark_shared_folders
 from ..agent_access import folder_pass_minutes
 from ..config import BACKUP_DIR, Config
@@ -70,6 +70,8 @@ class SettingsPage(QWidget):
     add_shared = Signal()            # open an existing one with this one
     detach_shared = Signal(str)      # VaultInfo key
     manage_shared = Signal(str, bool)  # AutoOpen entry uuid, on
+    check_updates = Signal()
+    install_update = Signal()
 
     def __init__(self, config: Config, db_path: str, groups=(), profiles=(), shared: set[str] | None = None,
                  vaults=()):
@@ -269,6 +271,12 @@ class SettingsPage(QWidget):
         lay.addWidget(self.autostart)
         lay.addWidget(_hint("It waits in the tray (or as the floating icon) until you need it."
                             if autostart.supported() else "Only the installed Vaultline.exe can start with Windows."))
+        self.start_menu = QCheckBox("Show Vaultline in the Start menu")
+        self.start_menu.setChecked(config.start_menu and startmenu.supported())
+        self.start_menu.setEnabled(startmenu.supported())
+        lay.addWidget(self.start_menu)
+        lay.addWidget(_hint("So Windows Search finds it after you quit. Vaultline has no installer, so it "
+                            "makes the shortcut itself."))
         self.close_action = QComboBox()
         for text, value in (("Ask me", "ask"), ("Keep running in the tray", "tray"), ("Quit Vaultline", "quit")):
             self.close_action.addItem(text, value)
@@ -401,6 +409,24 @@ class SettingsPage(QWidget):
         lay.addLayout(_row(self.create_shared_btn, self.add_shared_btn, stretch_after=1))
         root.addWidget(box)
 
+        # updates
+        box, lay = _section("UPDATES")
+        self.updates_auto = QCheckBox("Check for updates on startup")
+        self.updates_auto.setChecked(config.auto_check_updates)
+        lay.addWidget(self.updates_auto)
+        self.update_status = QLabel(f"Version {__version__}")
+        self.update_status.setObjectName("Sub")
+        self.update_status.setWordWrap(True)
+        lay.addWidget(self.update_status)
+        self.check_updates_btn = QPushButton("Check for updates")
+        self.check_updates_btn.setObjectName("Ghost")
+        self.check_updates_btn.clicked.connect(self.check_updates)
+        self.install_update_btn = QPushButton("Update && restart")
+        self.install_update_btn.clicked.connect(self.install_update)
+        self.install_update_btn.hide()
+        lay.addLayout(_row(self.check_updates_btn, self.install_update_btn, stretch_after=2))
+        root.addWidget(box)
+
         root.addStretch()
 
     def _sync_share(self, *_):
@@ -475,6 +501,12 @@ class SettingsPage(QWidget):
         self.icons_status.setText(f"Downloading icons  {done}/{total}" if busy else "")
         self.icons_status.setVisible(busy)
 
+    def set_update_state(self, text: str, *, can_install: bool = False, busy: bool = False) -> None:
+        self.update_status.setText(text)
+        self.check_updates_btn.setEnabled(not busy)
+        self.install_update_btn.setVisible(can_install)
+        self.install_update_btn.setEnabled(not busy)
+
     def _pw_example(self, *_args) -> None:
         on = {b.property("attr"): b.isChecked() for b in self.pw_sets}
         self.pw_example.setText("Example:  " + passgen.generate(self.pw_length.value(), on["pw_upper"],
@@ -508,7 +540,13 @@ class SettingsPage(QWidget):
         c.agent_folder_uuid = folder if c.agent_share_enabled else ""
         c.agent_folder_pass = self.folder_pass.currentData()
         c.close_action = self.close_action.currentData()
+        c.auto_check_updates = self.updates_auto.isChecked()
+        if self.start_menu.isEnabled() and self.start_menu.isChecked() != c.start_menu:
+            c.start_menu = self.start_menu.isChecked()
+            if not c.start_menu:
+                startmenu.remove(c)
         c.save()
+        startmenu.start(c)  # ticked again: make it now (after the save, so it isn't overwritten)
         if self.autostart.isEnabled() and self.autostart.isChecked() != self._autostart_was:
             if autostart.set_enabled(self.autostart.isChecked()):
                 self._autostart_was = self.autostart.isChecked()

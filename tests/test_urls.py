@@ -71,6 +71,18 @@ def test_autotype_matches_any_website():
     assert [m.entry.title for m in found] == ["Shop login"]
 
 
+def test_search_finds_any_website_and_pasted_addresses():
+    from vaultline.vault import EntryView
+    e = EntryView("a" * 32, "Shop login", "me", "pw", "https://www.shop.example/account", "", "", "",
+                  extra_urls=("https://checkout.othershop.example",))
+    assert e.matches(["othershop"])                                   # an extra website
+    assert e.matches(["https://www.shop.example/login?next=1"])      # pasted address: by its site
+    assert e.matches(["shop.example/cart"])
+    assert e.matches(["https://checkout.othershop.example:443/pay"])
+    assert not e.matches(["https://elsewhere.example/shop"])
+    assert not e.matches(["a/b"])                                     # not an address: plain text only
+
+
 def test_form_plus_button_adds_rows_and_saves(qapp):
     from vaultline.ui.entry_dialog import EntryDialog
     from vaultline.vault import EntryView
@@ -100,3 +112,34 @@ def test_merge_fills_empty_main_website(tmp_path):
     v.save([MergeDuplicate(a.uuid.hex, b.uuid.hex)])
     e = next(x for x in v.snapshot().entries if x.uuid == a.uuid.hex)
     assert e.url == "https://shop.example" and e.extra_urls == ("https://b.example",)
+
+
+def test_openable_url_assumes_scheme():
+    from vaultline.ui.detail_panel import _openable_url
+
+    assert _openable_url("https://example.com").toString() == "https://example.com"
+    assert _openable_url("http://localhost:3000").toString() == "http://localhost:3000"
+    assert _openable_url("mailto:a@b.example").toString() == "mailto:a@b.example"
+    assert _openable_url("example.com").toString() == "https://example.com"
+    assert _openable_url("sub.example.com/login?x=1").toString() == "https://sub.example.com/login?x=1"
+    assert _openable_url("localhost:8080/admin").toString() == "http://localhost:8080/admin"
+    assert _openable_url("192.168.1.1").toString() == "http://192.168.1.1"
+    for bad in ("", "   ", "N/A", "not a url", "12345", "javascript:alert(1)", "file:///C:/a.txt"):
+        assert _openable_url(bad) is None
+
+
+def test_detail_panel_opens_schemeless_link(qapp, monkeypatch):
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QToolButton
+    from vaultline.ui.detail_panel import DetailPanel
+    from vaultline.vault import EntryView
+
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda u: opened.append(u.toString()) or True)
+
+    panel = DetailPanel(None)
+    panel.show_entry(EntryView("c" * 32, "Shop", "me", "pw", "example.com/login", "", "", ""), None)
+    btns = [b for b in panel.findChildren(QToolButton) if b.toolTip() == "Open in browser"]
+    assert len(btns) == 1
+    btns[0].click()
+    assert opened == ["https://example.com/login"]

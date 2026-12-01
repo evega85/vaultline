@@ -212,6 +212,8 @@ def main() -> int:
         return 0
 
     config = Config.load()
+    from . import startmenu
+    startmenu.start(config)  # no installer: the exe keeps its own Start menu shortcut
     clipboard = SecureClipboard(config.clipboard_clear_seconds, app)
     controller = VaultController(config, app)
     window = MainWindow(config, controller, clipboard)

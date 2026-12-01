@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from datetime import datetime
+import re
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPixmap
@@ -14,6 +16,41 @@ from .widgets import Avatar
 
 _MASK = "•" * 12
 _OPENABLE = ("http://", "https://", "ftp://", "mailto:")
+
+
+def _openable_url(value: str) -> QUrl | None:
+    """Turn a Website field into a QUrl the browser can open, assuming https:// (http:// for local)
+    when no scheme was typed. Non-URLs and unsafe schemes return None."""
+    text = (value or "").strip()
+    if not text or any(c.isspace() for c in text):
+        return None
+    if text.lower().startswith(_OPENABLE):
+        qurl = QUrl(text)
+        return qurl if qurl.isValid() else None
+    if "://" in text:
+        return None
+    authority = re.split(r"[/?#]", text, maxsplit=1)[0]
+    if ":" in authority and not authority.startswith("["):
+        host_part, port_part = authority.rsplit(":", 1)
+        if not port_part.isdigit():
+            return None
+    else:
+        host_part = authority.strip("[]")
+    local = host_part.lower() == "localhost" or host_part.replace(".", "").isdigit() or ":" in host_part
+    candidate = ("http://" if local else "https://") + text
+    try:
+        parts = urlsplit(candidate)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not host:
+        return None
+    if host != "localhost" and "." not in host and ":" not in host:
+        return None
+    if host.startswith(".") or host.endswith(".") or ".." in host:
+        return None
+    qurl = QUrl(candidate)
+    return qurl if qurl.isValid() else None
 
 
 def _breakable(text: str) -> str:
@@ -67,9 +104,10 @@ class _Field(QWidget):
             self.eye = _tool(icons.EYE, "Show / hide")
             self.eye.clicked.connect(self._toggle)
             row.addWidget(self.eye, 0, Qt.AlignTop)
-        if url and value.lower().startswith(_OPENABLE):
+        target = _openable_url(value) if url else None
+        if target is not None:
             b = _tool(icons.OPEN, "Open in browser")
-            b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(value)))
+            b.clicked.connect(lambda _=False, u=target: QDesktopServices.openUrl(u))
             row.addWidget(b, 0, Qt.AlignTop)
         if fill_options:  # typed in a choice of formats (identity.fill_options): a token per format
             row.addWidget(panel.field_fill_button("", label.lower(), fill_options), 0, Qt.AlignTop)
@@ -384,7 +422,8 @@ class DetailPanel(QFrame):
         custom = [f for f in view.custom if f.key not in hidden]
         if custom:
             lay.addWidget(_group_box([
-                _Field(f.key, f.value, self, secret=f.protected, mono=f.protected)
+                _Field(f.key, f.value, self, secret=f.protected, mono=f.protected,
+                       fill_options=idlib.fill_options(view, idlib.custom_fill(f.key)))
                 for f in custom]))
         if view.notes:
             lay.addWidget(_group_box([_Field("Notes", view.notes, self, wrap=True)]))

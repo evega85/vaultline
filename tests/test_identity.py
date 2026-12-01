@@ -244,6 +244,38 @@ def test_panel_types_profile_and_card_fields(setup, fake_os, monkeypatch):
     assert typed_for("card_code:as") == (500, [("text", "321")])
 
 
+def test_custom_field_tokens():
+    v = V(custom=(CustomField("Member no", "A-42", False), CustomField("PIN: bank", "  1234 ", True),
+                  CustomField("Two lines", "a\nb", False), CustomField("Ref", "{REF:P@I:0123}", False),
+                  CustomField("Empty", " ", False)))
+    assert idlib.fill_options(v, idlib.custom_fill("PIN: bank")) == [("PIN: bank", "custom:PIN: bank:as")]  # name, not value
+    assert idlib.fill_value(v, "custom:PIN: bank:as") == "1234"     # a colon in the name is fine
+    assert idlib.fill_value(v, "custom:Two lines:as") == "a b"      # one line: no Enter
+    assert idlib.fill_options(v, idlib.custom_fill("Ref")) == []    # references are never typed raw
+    assert idlib.fill_options(v, idlib.custom_fill("Empty")) == []
+    assert idlib.fill_value(v, "custom:Missing:as") == ""
+    assert idlib.fill_part("custom:Member no:as") == "Member no"
+
+
+def test_panel_types_custom_fields(setup, fake_os, monkeypatch):
+    app, win, vc, *_ = setup
+    unlock(app, win, vc)
+    vc.save(EntryEdit(None, "Library", "me", "pw", "", "", None,
+                      custom=[CustomField("Member no", "A-42", False), CustomField("Card PIN", "9876", True)]))
+    assert wait_for(app, lambda: "Library" in {v.title for v in vc.snapshot.entries})
+    flow = win.autotype
+    monkeypatch.setattr(flow.watcher, "target", lambda: 500)
+    panel = win.vault_view.panel
+    panel.show_entry(next(v for v in vc.snapshot.entries if v.title == "Library"), None)
+    names = [b.property("fill_name") for b in panel._field_fills]
+    assert names[-2:] == ["member no", "card pin"]
+    for button, want in zip(panel._field_fills[-2:], ("A-42", "9876")):
+        fake_os.typed.clear()
+        button.click()
+        assert wait_for(app, lambda: fake_os.typed and not flow.busy)
+        assert fake_os.typed[0] == (500, [("text", want)])
+
+
 def test_agents_cant_read_profiles(setup):
     """The `secret` gate refuses profiles like cards, before any prompt."""
     from vaultline import agent_access

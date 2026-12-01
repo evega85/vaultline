@@ -132,6 +132,8 @@ class FloatingIcon(QWidget):
         self._grab = QPoint()
         self._dragging = False
         self._hover = False
+        self._home: QPoint | None = None  # where the user put it (place / drop), see go_home
+        self._fallback = QPoint()
         # Screens with different scaling (or waking up) can leave the window at its old physical size
         # with the tile drawn too big and the rest black: check and repair (owner's report, 2026-11-30).
         self._heal_timer = QTimer(self, interval=HEAL_MS)
@@ -153,8 +155,29 @@ class FloatingIcon(QWidget):
                 _set_window_size(int(self.winId()), want, want)
                 _log(f"{why}: {size[0]}x{size[1]} -> {want}x{want} at {dpr:g}x")
                 fixed = True
+        self.go_home(why)
         self.update()
         return fixed
+
+    def _home_point(self) -> QPoint | None:
+        if self._home is None:
+            return None
+        pos = self._home
+        target = pos if QGuiApplication.screenAt(pos + QPoint(ICON_SIZE // 2, ICON_SIZE // 2)) else self._fallback
+        return snap_point(target, ICON_SIZE, screen_area(QRect(target, self.size())))
+
+    def go_home(self, why: str = "check") -> bool:
+        """Back to where the user put it. Windows moves windows around when a screen sleeps, wakes or
+        changes scaling, and the icon drifted and stayed there (owner's report, 2026-11-30). Not while
+        it's being pressed or dragged; a couple of pixels of scaling rounding is left alone."""
+        if self._press is not None or not self.isVisible():
+            return False
+        target = self._home_point()
+        if target is None or (self.pos() - target).manhattanLength() <= 2:
+            return False
+        _log(f"{why}: moved back {self.pos().x()},{self.pos().y()} -> {target.x()},{target.y()}")
+        self.move(target)
+        return True
 
     def _heal_soon(self, why: str) -> None:
         QTimer.singleShot(250, lambda: self.heal(why))  # after Qt has finished its own move/rescale
@@ -188,11 +211,10 @@ class FloatingIcon(QWidget):
             self.update()
 
     def place(self, pos: QPoint | None, fallback: QPoint) -> None:
-        """Put the icon at a remembered spot, or `fallback` when that spot is on no screen now."""
-        target = pos if pos is not None and QGuiApplication.screenAt(pos + QPoint(ICON_SIZE // 2, ICON_SIZE // 2)) \
-            else fallback
-        area = screen_area(QRect(target, self.size()))
-        self.move(snap_point(target, ICON_SIZE, area))
+        """Put the icon at a remembered spot, or `fallback` when that spot is on no screen now (it goes
+        back to the spot when that screen returns: go_home)."""
+        self._home, self._fallback = (pos if pos is not None else fallback), fallback
+        self.move(self._home_point())
 
     # ---- drawing -----------------------------------------------------------------
     def showEvent(self, e) -> None:  # noqa: N802
@@ -274,6 +296,7 @@ class FloatingIcon(QWidget):
         if self._dragging:
             self._dragging = False
             self.move(snap_point(self.pos(), ICON_SIZE, screen_area(self.frameGeometry())))
+            self._home = self.pos()
             self.moved.emit(self.pos())
         else:
             self.clicked.emit()

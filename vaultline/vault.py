@@ -292,7 +292,7 @@ class EntryView:
         return digits[-4:] if len(digits) >= 4 else ""
 
     def matches(self, terms: list[str]) -> bool:
-        parts = [self.title, self.username, self.url, self.group, " ".join(self.tags)]
+        parts = [self.title, self.username, self.url, *self.extra_urls, self.group, " ".join(self.tags)]
         digits = ""
         if self.is_card:
             parts += [self.card_brand, self.card_holder]
@@ -301,12 +301,28 @@ class EntryView:
         for t in terms:
             if t in hay:
                 continue
+            # a pasted address (https://www.site.com/login) matches by its site name
+            site = _site_term(t)
+            if site and site in hay:
+                continue
             # card numbers match with or without spaces/dashes
             td = t.replace("-", "")
             if digits and td.isdigit() and td in digits:
                 continue
             return False
         return True
+
+
+def _site_term(term: str) -> str:
+    """The host of a search term that looks like a web address ("" otherwise): no scheme, www.,
+    port, path or query. Lower-case in, lower-case out."""
+    if "://" not in term and not term.startswith("www.") and "/" not in term:
+        return ""
+    host = term.split("://", 1)[-1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    host = host.rsplit("@", 1)[-1].split(":", 1)[0]
+    if host.startswith("www."):
+        host = host[4:]
+    return host if "." in host else ""
 
 
 def card_fixes(v: EntryView) -> list[str]:

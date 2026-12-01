@@ -65,6 +65,9 @@ class Config:
     pw_symbols: bool = True          # !#$%...
     recent_databases: list = field(default_factory=list)  # [{"path", "keyfile"}], newest first
     close_action: str = "ask"         # the window's X: "ask", "tray" (keep running) or "quit"
+    start_menu: bool = True           # the exe keeps a Start menu shortcut to itself (no installer)
+    start_menu_target: str = ""       # the exe that shortcut was made for (remade if the exe moves)
+    auto_check_updates: bool = True   # check GitHub Releases for a newer Vaultline.exe on startup
     hidden_usernames: list = field(default_factory=list)  # usernames X'd out of suggestions, salted hashes only
     username_salt: str = ""
 

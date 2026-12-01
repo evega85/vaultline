@@ -9,6 +9,18 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_real_user_files(tmp_path, monkeypatch):
+    """Tests never touch the user's real files: the Start menu shortcut (one run once pointed it at
+    python.exe), config.json, or the backups folder (test vaults' backups landed there, 2026-11-30).
+    A test that sets its own paths still overrides these."""
+    from vaultline import config as cfgmod, controller as ctlmod, startmenu
+    monkeypatch.setattr(startmenu, "shortcut_path", lambda: str(tmp_path / "StartMenu" / "Vaultline.lnk"))
+    monkeypatch.setattr(cfgmod, "CONFIG_DIR", tmp_path / "cfg")
+    monkeypatch.setattr(cfgmod, "CONFIG_FILE", tmp_path / "cfg" / "config.json")
+    monkeypatch.setattr(ctlmod, "BACKUP_DIR", tmp_path / "backups")
+
+
 @pytest.fixture(scope="session")
 def qapp():
     from PySide6.QtWidgets import QApplication

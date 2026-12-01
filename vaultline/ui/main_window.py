@@ -2,16 +2,17 @@
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from ctypes import wintypes
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QEvent, QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QEvent, QObject, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel, QMainWindow, QPushButton, QStackedWidget,
                                QVBoxLayout, QWidget)
 
-from .. import APP_NAME, agent_access, hotkey, icons, otp as otplib, passgen, pin as pinlib, theme
+from .. import APP_NAME, __version__, agent_access, hotkey, icons, otp as otplib, passgen, pin as pinlib, theme, updater
 from ..clipboard import SecureClipboard
 from ..config import Config
 from ..controller import VaultController
@@ -40,6 +41,11 @@ COMPACT_DEFAULT_WIDTH = 600
 EDGE_SWITCH = 60  # pull the bottom edge this far past the limit to switch views
                   # (and a palette side edge this far past MIN_WIDTH to shrink to the icon)
 COLLAPSE_DELAY = 200  # ms after the panel loses focus before it shrinks back to the icon
+
+
+class _UpdateSignals(QObject):
+    checked = Signal(object, str, bool)
+    downloaded = Signal(object, str)
 
 
 class _CurrentStack(QStackedWidget):
@@ -218,6 +224,16 @@ class MainWindow(QMainWindow):
         self.vault_view.folder_share_requested.connect(self.share_folder)
         self.vault_view.review_requested.connect(self.review_shared)
         self.vc.sharing_changed.connect(self._on_sharing)
+
+        self._available_update: updater.UpdateInfo | None = None
+        self._update_status_text = f"Version {__version__}"
+        self._update_busy = False
+        self._update_signals = _UpdateSignals(self)
+        self._update_signals.checked.connect(self._on_update_checked)
+        self._update_signals.downloaded.connect(self._on_update_downloaded)
+        updater.cleanup_old_files()
+        if config.auto_check_updates and updater.can_self_update():
+            QTimer.singleShot(4000, lambda: self.check_for_updates(quiet=True))
 
     # ---- layout ----------------------------------------------------------------
     def resizeEvent(self, e) -> None:  # noqa: N802
@@ -1048,6 +1064,11 @@ class MainWindow(QMainWindow):
         page.done.connect(self.close_settings)
         page.open_database.connect(self.open_other_database)
         page.close_database.connect(self.close_database)
+        page.check_updates.connect(lambda: self.check_for_updates(quiet=False))
+        page.install_update.connect(self._install_update)
+        page.set_update_state(self._update_status_text,
+                              can_install=self._available_update is not None,
+                              busy=self._update_busy)
         self.settings_page = page
         self.vault_view.panel.close_panel()
         self.stack.addWidget(page)
@@ -1236,6 +1257,98 @@ class MainWindow(QMainWindow):
             self.toast.show_message(f"Found {done} website icon{'s' if done != 1 else ''}", "saving to vault", "info")
         elif asked:  # stay quiet when the automatic fetch on save finds nothing
             self.toast.show_message("No website icons found", kind="warn")
+
+    # ---- updates ---------------------------------------------------------------
+    def _sync_update_ui(self) -> None:
+        if self.settings_page is not None:
+            self.settings_page.set_update_state(
+                self._update_status_text,
+                can_install=self._available_update is not None,
+                busy=self._update_busy,
+            )
+
+    def check_for_updates(self, quiet: bool = False) -> None:
+        if self._update_busy:
+            return
+        self._update_busy = True
+        self._update_status_text = "Checking for updates…"
+        self._sync_update_ui()
+
+        def _work() -> None:
+            try:
+                info = updater.check_latest()
+                self._update_signals.checked.emit(info, "", quiet)
+            except Exception as exc:
+                self._update_signals.checked.emit(None, str(exc), quiet)
+
+        threading.Thread(target=_work, daemon=True).start()
+
+    def _on_update_checked(self, info: object, err: str, quiet: bool) -> None:
+        self._update_busy = False
+        if err:
+            self._update_status_text = f"Version {__version__}  ·  check failed"
+            self._sync_update_ui()
+            if not quiet:
+                self.toast.show_message("Update check failed", err, "error", 5000)
+            return
+        if isinstance(info, updater.UpdateInfo):
+            self._available_update = info
+            self._update_status_text = f"Version {info.version} available (current: {__version__})"
+            self._sync_update_ui()
+            if quiet:
+                self.toast.show_message(
+                    f"Vaultline {info.version} available",
+                    "Open Settings > Updates to install",
+                    "info",
+                    6000,
+                )
+        else:
+            self._available_update = None
+            self._update_status_text = f"Version {__version__} (up to date)"
+            self._sync_update_ui()
+            if not quiet:
+                self.toast.show_message("Vaultline is up to date", f"Version {__version__}", "ok", 3000)
+
+    def _install_update(self) -> None:
+        if self._update_busy or self._available_update is None:
+            return
+        if not updater.can_self_update():
+            self.toast.show_message("Run from source", "Update & restart only works in Vaultline.exe", "info", 4000)
+            return
+        info = self._available_update
+        self._update_busy = True
+        self._update_status_text = f"Downloading {info.version}…"
+        self._sync_update_ui()
+
+        def _work() -> None:
+            try:
+                staged = updater.download_and_verify(info)
+                self._update_signals.downloaded.emit(staged, "")
+            except Exception as exc:
+                self._update_signals.downloaded.emit(None, str(exc))
+
+        threading.Thread(target=_work, daemon=True).start()
+
+    def _on_update_downloaded(self, staged: object, err: str) -> None:
+        self._update_busy = False
+        if err or not isinstance(staged, updater.StagedUpdate):
+            self._update_status_text = (
+                f"Version {self._available_update.version} available"
+                if self._available_update else f"Version {__version__}"
+            )
+            self._sync_update_ui()
+            self.toast.show_message("Update failed", err or "Download failed", "error", 5000)
+            return
+        try:
+            updater.apply_on_restart(staged)
+        except Exception as exc:
+            self._sync_update_ui()
+            self.toast.show_message("Update failed", str(exc), "error", 5000)
+            return
+        if self.can_quit:
+            self.quit_requested.emit()
+        else:
+            QApplication.quit()
 
     # ---- clipboard --------------------------------------------------------------
     def copy_text(self, label: str, value: str) -> None:
