@@ -8,7 +8,7 @@ from PySide6.QtCore import QStandardPaths, Qt
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QVBoxLayout)
 
-from .widgets import ErrorLabel
+from .widgets import ErrorLabel, add_clear_button
 from .. import bitwarden, icons, theme
 
 MIN_LENGTH = 8
@@ -121,6 +121,7 @@ class NewDatabaseDialog(QDialog):
         eye.toggled.connect(lambda on: (
             f.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password),
             eye.setIcon(icons.glyph(icons.EYE_OFF if on else icons.EYE, theme.TEXT_2, 16))))
+        add_clear_button(f)
         f.returnPressed.connect(self._accept)
         return f
 

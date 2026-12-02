@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMen
 
 from .. import APP_NAME, icons, theme
 from .new_database import NewDatabaseDialog
-from .widgets import ErrorLabel, ElidedLabel
+from .widgets import ErrorLabel, ElidedLabel, add_clear_button
 
 
 def recent_choices(recent: list, current: str = "") -> list[dict]:
@@ -106,6 +106,7 @@ class UnlockView(QWidget):
         self._eye.toggled.connect(lambda on: (
             self.password.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password),
             self._eye.setIcon(icons.glyph(icons.EYE_OFF if on else icons.EYE, theme.TEXT_2, 16))))
+        add_clear_button(self.password)
         lay.addWidget(self.password)
 
         self.error = ErrorLabel(center=True)

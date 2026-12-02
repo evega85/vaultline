@@ -377,10 +377,9 @@ class DetailPanel(QFrame):
             login.append(_Field("Card number", view.card_number, self, secret=True, mono=True,
                                 fill_options=idlib.fill_options(view, "card_number")))
         if view.username and not (card and view.username == view.card_number):
-            login.append(_Field("Username", view.username, self, fill="" if card else "username"))
+            login.append(_Field("Username", view.username, self, fill="username"))
         if view.password:
-            login.append(_Field("Password", view.password, self, secret=True, mono=True,
-                                fill="" if card else "password"))
+            login.append(_Field("Password", view.password, self, secret=True, mono=True, fill="password"))
         exp = view.card_expiry if card else None
         if exp:  # shown MM/YY, copied as MMYY (how card forms ask for it)
             login.append(_Field("Expiry", f"{exp[0]}/{exp[1]}", self, mono=True, copy_value=f"{exp[0]}{exp[1]}",

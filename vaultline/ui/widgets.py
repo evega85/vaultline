@@ -7,10 +7,22 @@ import pyotp
 from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QAbstractScrollArea, QAbstractSlider, QAbstractSpinBox, QApplication, QComboBox, QLabel,
+                               QLineEdit,
                                QPushButton, QScrollBar, QSizePolicy, QWidget)
 
+from .. import icons
 from .. import otp as otplib
 from .. import theme
+
+
+def add_clear_button(edit: QLineEdit) -> None:
+    """An X at the end of `edit` that empties it; shown only while there's text. Added after
+    any eye icon, so it sits just left of it."""
+    act = edit.addAction(icons.glyph(icons.CLOSE, theme.TEXT_2, 12), QLineEdit.TrailingPosition)
+    act.setToolTip("Clear")
+    act.setVisible(bool(edit.text()))
+    act.triggered.connect(lambda: (edit.clear(), edit.setFocus()))
+    edit.textChanged.connect(lambda t: act.setVisible(bool(t)))
 
 
 class ElidedLabel(QLabel):
