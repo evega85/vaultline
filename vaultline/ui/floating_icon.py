@@ -90,11 +90,17 @@ def snap_point(pos: QPoint, size: int, area: QRect, snap: int = SNAP, gap: int =
     return QPoint(x, y)
 
 
-def panel_position(icon: QRect, width: int, max_height: int, area: QRect) -> QPoint:
-    """Top-left of the panel, which grows out of the icon: its top-left corner where the icon's is
-    (top-right when there's no room to the right), kept inside `area` (the icon's own screen)
+def panel_position(icon: QRect, width: int, max_height: int, area: QRect, side: str = "right") -> QPoint:
+    """Top-left of the panel, which grows out of the icon toward `side`: to the right, its top-left
+    corner where the icon's is; to the left, its top-right corner where the icon's is. It opens the
+    other way when there's no room on that side, and is kept inside `area` (the icon's own screen)
     even when the panel grows to its full height."""
-    x = icon.left() if area.right() - icon.left() + 1 >= width else icon.right() + 1 - width
+    right, left = icon.left(), icon.right() + 1 - width
+    fits_right, fits_left = area.right() - right + 1 >= width, left >= area.left()
+    if side == "left":
+        x = left if fits_left or not fits_right else right
+    else:
+        x = right if fits_right or not fits_left else left
     x = min(max(x, area.left()), area.right() - width + 1)
     y = min(icon.top(), area.bottom() - max_height + 1)
     return QPoint(x, max(y, area.top()))

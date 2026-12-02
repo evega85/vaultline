@@ -48,6 +48,7 @@ class Config:
     compact_width: int = 0            # the palette's width
     icon_mode: bool = False           # shrunk to a floating search icon (always on top)
     icon_pos: list = field(default_factory=list)  # [x, y] of the icon, Qt screen coordinates
+    icon_open_side: str = "right"   # the panel grows from the icon to the "right" or "left" (flips when no room)
     hotkey_enabled: bool = False      # a global shortcut opens the search from any program
     hotkey: str = "Ctrl+Alt+Space"
     autotype_hotkey_enabled: bool = False  # a global shortcut types the matching login into the window in front

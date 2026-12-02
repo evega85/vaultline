@@ -135,6 +135,7 @@ class TitleBar(QWidget):
         self._buttons_wanted = True
         self._brand = True
         self.compact = False
+        self.panel = False
 
     def set_compact(self, on: bool) -> None:
         """Narrow window: lower bar, slimmer buttons, no logo and no maximise (double-click still works)."""
@@ -180,9 +181,14 @@ class TitleBar(QWidget):
 
     def set_window_buttons(self, visible: bool) -> None:
         self._buttons_wanted = visible
-        self.min_btn.setVisible(visible)
+        self.min_btn.setVisible(visible and not self.panel)
         self.max_btn.setVisible(visible and not self.compact)
         self.close_btn.setVisible(visible)
+
+    def set_panel(self, on: bool) -> None:
+        """The floating icon's search panel: ✕ only, since ─ would do the same (shrink to the icon)."""
+        self.panel = on
+        self.set_window_buttons(self._buttons_wanted)
 
     def set_maximized(self, on: bool) -> None:
         self.max_btn.kind = "restore" if on else "max"

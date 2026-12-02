@@ -45,6 +45,12 @@ def test_panel_grows_out_of_the_icon():
     second = QRect(1920, 0, 2560, 1400)  # a second monitor to the right
     p = panel_position(QRect(1926, 500, ICON_SIZE, ICON_SIZE), w, COMPACT_MAX_HEIGHT, second)
     assert second.contains(QRect(p.x(), p.y(), w, COMPACT_MAX_HEIGHT))                     # stays on that monitor
+    mid_icon = QRect(1000, 300, ICON_SIZE, ICON_SIZE)
+    assert panel_position(mid_icon, w, COMPACT_MAX_HEIGHT, AREA, "right").x() == 1000      # grows right
+    assert panel_position(mid_icon, w, COMPACT_MAX_HEIGHT, AREA, "left").x() + w - 1 == mid_icon.right()  # grows left
+    assert panel_position(left_icon, w, COMPACT_MAX_HEIGHT, AREA, "left").x() == 6         # no room left: right
+    p = panel_position(right_icon, w, COMPACT_MAX_HEIGHT, AREA, "right")
+    assert p.x() + w - 1 == right_icon.right()                                             # no room right: left
 
 
 def test_hotkey_parse():
@@ -141,6 +147,9 @@ def test_icon_menu_lock_and_restart(setup):
     unlock(app, win, vc)
     assert wait_for(app, lambda: not win.icon.locked)
     assert win.stack.currentWidget() is win.vault_view
+    tb = win.titlebar
+    assert tb.min_btn.isHidden()  # the panel: only ✕ (─ would do the same)
+    assert tb.close_btn.isHidden() == (not tb._buttons_wanted)
 
     # the icon remembers where it was dropped (after snapping to an edge)
     area = win.icon.screen().availableGeometry()
@@ -182,6 +191,7 @@ def test_icon_menu_lock_and_restart(setup):
     unlock(app, win, vc)
     win.leave_icon_mode(full=False)  # "Open compact window"
     assert win.isVisible() and win.compact and not win.icon_mode
+    assert win.titlebar.min_btn.isHidden() == (not win.titlebar._buttons_wanted)  # ─ back
 
 
 def test_shortcut_setting(setup):

@@ -3,7 +3,7 @@ import getpass
 import os
 
 APP_NAME = "Vaultline"
-__version__ = "1.6.1"
+__version__ = "1.7.0"
 
 
 def pipe_name(kind: str) -> str:

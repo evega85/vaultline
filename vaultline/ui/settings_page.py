@@ -284,6 +284,12 @@ class SettingsPage(QWidget):
         lay.addLayout(_row(QLabel("When I close the window"), self.close_action))
         lay.addWidget(_hint("In the tray, the shortcut, the command line and auto-lock keep working. "
                             "Quit from the tray icon's menu at any time."))
+        self.icon_side = QComboBox()
+        for text, value in (("Right", "right"), ("Left", "left")):
+            self.icon_side.addItem(text, value)
+        self.icon_side.setCurrentIndex(max(0, self.icon_side.findData(config.icon_open_side)))
+        lay.addLayout(_row(QLabel("The floating icon opens the search to the"), self.icon_side))
+        lay.addWidget(_hint("It opens the other way when the icon is too close to that edge of the screen."))
         root.addWidget(box)
 
         # icons
@@ -525,6 +531,7 @@ class SettingsPage(QWidget):
         c.autotype_hotkey_enabled = self.autotype_on.isChecked()
         c.autotype_suggest = self.autotype_suggest.isChecked()
         c.quick_fill = self.quick_fill.currentData()
+        c.icon_open_side = self.icon_side.currentData()
         if hotkey.parse(self.autotype_text()) is not None:
             c.autotype_hotkey = self.autotype_text()
         c.newlogin_hotkey_enabled = self.newlogin_on.isChecked()

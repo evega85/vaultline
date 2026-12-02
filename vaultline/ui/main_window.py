@@ -467,6 +467,7 @@ class MainWindow(QMainWindow):
         if not self.compact:  # the panel is always the palette
             self.resize(self._compact_width(), self.height())
         self.vault_view.pin_btn.setVisible(False)  # always on top while it's the icon
+        self.titlebar.set_panel(True)
         self._apply_on_top()
         self._update_icon_lock()
         primary = QApplication.primaryScreen().availableGeometry()
@@ -491,6 +492,7 @@ class MainWindow(QMainWindow):
         self.config.save()
         self.icon.hide()
         self.vault_view.pin_btn.setVisible(True)
+        self.titlebar.set_panel(False)
         self._apply_on_top()
 
     def leave_icon_mode(self, full: bool = True) -> None:
@@ -506,7 +508,7 @@ class MainWindow(QMainWindow):
             w, h = self._compact_width(), self.compact_height()
         self.resize(w, h)
         if not shown:
-            self.move(panel_position(anchor, w, h, screen_area(anchor)))
+            self.move(panel_position(anchor, w, h, screen_area(anchor), self.config.icon_open_side))
         self.bring_to_front()
         self._keep_on_screen()
 
@@ -521,7 +523,7 @@ class MainWindow(QMainWindow):
         if self.width() != w:
             self.resize(w, self.height())
         self._fit_height()
-        pos = panel_position(anchor, w, COMPACT_MAX_HEIGHT, screen_area(anchor))
+        pos = panel_position(anchor, w, COMPACT_MAX_HEIGHT, screen_area(anchor), self.config.icon_open_side)
         self.move(pos)
         self.icon.hide()  # the icon grows into the bar; it's back when the bar closes
         self.show()
