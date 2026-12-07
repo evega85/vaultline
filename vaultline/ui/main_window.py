@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+import re
 import threading
 import time
 from ctypes import wintypes
@@ -1377,6 +1378,8 @@ class MainWindow(QMainWindow):
             value = f"{exp[0]}{exp[1]}" if exp else ""  # MMYY
         else:
             value = getattr(view, kind, "")
+        if kind == "card_number":
+            value = re.sub(r"\D", "", value or "")
         label = _LABELS[kind]
         if not value:
             self.toast.show_message(f"No {label.lower()} to copy", kind="warn")

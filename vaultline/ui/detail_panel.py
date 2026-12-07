@@ -374,7 +374,9 @@ class DetailPanel(QFrame):
         if ident:
             self._identity_fields(view, lay)
         if card and view.card_number:
-            login.append(_Field("Card number", view.card_number, self, secret=True, mono=True,
+            digits = re.sub(r"\D", "", view.card_number)
+            display = " ".join(digits[i:i + 4] for i in range(0, len(digits), 4))
+            login.append(_Field("Card number", display, self, secret=True, mono=True, copy_value=digits,
                                 fill_options=idlib.fill_options(view, "card_number")))
         if view.username and not (card and view.username == view.card_number):
             login.append(_Field("Username", view.username, self, fill="username"))

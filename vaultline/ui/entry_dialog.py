@@ -1,6 +1,8 @@
 """Add / edit entry dialog: standard fields, folder, TOTP, custom fields."""
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import QEvent, QObject, QRect, QRegularExpression, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QRegularExpressionValidator
 from PySide6.QtWidgets import (QButtonGroup, QCompleter, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
@@ -15,6 +17,31 @@ from ..vault import (CARD_BRAND_KEY, CARD_CODE_KEY, CARD_LOCAL_PHONE_KEY, CARD_P
                       EntryEdit, EntryView, GroupView, expiry_from_parts, is_internal_field, is_url_field, parse_expiry)
 
 NEW_FOLDER = "__new__"
+
+
+class _CardNumberEdit(QLineEdit):
+    """Show card digits in readable groups while keeping entry and storage flexible."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.textChanged.connect(self._format_groups)
+
+    def _format_groups(self, text: str) -> None:
+        if getattr(self, "_formatting", False):
+            return
+        cursor = self.cursorPosition()
+        digits_before = len(re.sub(r"\D", "", text[:cursor]))
+        digits = re.sub(r"\D", "", text)
+        formatted = " ".join(digits[i:i + 4] for i in range(0, len(digits), 4))
+        if formatted == text:
+            return
+        self._formatting = True
+        self.setText(formatted)
+        if digits_before == 0:
+            new_cursor = 0
+        else:
+            new_cursor = digits_before + (digits_before - 1) // 4
+        self.setCursorPosition(min(new_cursor, len(formatted)))
+        self._formatting = False
 
 # name -> (custom fields, standard fields to hide, relabels)
 TEMPLATES = {
@@ -305,7 +332,7 @@ class EntryDialog(QDialog):
         fl.addWidget(self.new_folder)
         root.addWidget(_Section("Folder", folder_w))
 
-        self.card_number = QLineEdit()
+        self.card_number = _CardNumberEdit()
         self.card_number.setObjectName("Mono")
         self.card_number.setPlaceholderText("1234 5678 9012 3456")
         self.sec_card_number = _Section("Card number", self.card_number)
@@ -831,7 +858,8 @@ class EntryDialog(QDialog):
                 if len(yy) != 2:
                     return self._fail("Expiry year should be two digits, e.g. 29.", self.exp_year)
                 exp = (f"{int(mm):02d}", yy)
-            custom += card_fields(self.card_number.text().strip(), self.card_code.text().strip(), exp,
+            number = re.sub(r"\D", "", self.card_number.text())
+            custom += card_fields(number, self.card_code.text().strip(), exp,
                                   self._year4, self.card_holder.text().strip(), self.card_brand.text().strip(),
                                   self.card_phone.text().strip(), self.card_local_phone.text().strip())
 
