@@ -331,7 +331,7 @@ def test_card_template_and_double_click_edit(setup, monkeypatch):
     QTest.keyClick(win.vault_view.search, Qt.Key_N, Qt.ControlModifier)
     assert wait_for(app, lambda: any(v.title == "Visa" for v in win.vault_view._views), 20)
     e = PyKeePass(str(db), password=PW).find_entries(title="Visa", first=True)
-    assert e.get_custom_property("card_number") == "4111 1111 1111 1234" and e.password == "online-banking-pw"
+    assert e.get_custom_property("card_number") == "4111111111111234" and e.password == "online-banking-pw"
     assert e.get_custom_property("card_code") == "123" and e.is_custom_property_protected("card_code")
     assert e.get_custom_property("card_expMonth") == "12" and e.get_custom_property("card_expYear") == "2029"
     assert not e.username and e.get_custom_property("card_brand") == "Visa"
@@ -352,7 +352,7 @@ def test_card_template_and_double_click_edit(setup, monkeypatch):
     QTest.keyClick(view.search, Qt.Key_T, Qt.ControlModifier)
     assert QGuiApplication.clipboard().text() == "123"
     QTest.keyClick(view.search, Qt.Key_B, Qt.ControlModifier)
-    assert QGuiApplication.clipboard().text() == "4111 1111 1111 1234"
+    assert QGuiApplication.clipboard().text() == "4111111111111234"
     # the row's Date button (before Code) copies the expiry as MMYY
     row = view.row_widget(view._views.index(visa))
     assert row.date_btn.text() == "Date" and row.date_btn.isEnabled()

@@ -124,7 +124,7 @@ def test_bitwarden_import_card_layout(vault, qapp):
     # Opening it in the edit dialog and saving without changes writes nothing
     from vaultline.ui.entry_dialog import EntryDialog
     dlg = EntryDialog(None, card, groups=snap.groups, root_uuid=snap.root_uuid)
-    assert dlg._card and dlg.card_number.text() == "5500000000000004"
+    assert dlg._card and dlg.card_number.text() == "5500 0000 0000 0004"
     assert (dlg.exp_month.text(), dlg.exp_year.text()) == ("03", "28") and dlg.password.text() == "bank-pw"
     assert [r.key.text() for r in dlg._rows] == [] and dlg.card_phone.text() == "1-800-000-0000"
     dlg._accept()
