@@ -698,9 +698,17 @@ class VaultView(QWidget):
             m.addAction("Details", lambda: self.open_details(v))
             m.exec(self.list.viewport().mapToGlobal(pos))
             return
-        items = (("Copy card number", "card_number", v.card_number), ("Copy password", "password", v.password),
-                 ("Copy expiry date (MMYY)", "card_expiry", v.card_expiry), ("Copy card code", "card_code", v.card_code), ("Copy URL", "url", v.url)) if v.is_card else             (("Copy username", "username", v.username), ("Copy password", "password", v.password),
-             ("Copy one-time code", "otp", v.totp), ("Copy URL", "url", v.url))
+        if v.is_card:
+            items = (("Copy card number", "card_number", v.card_number), ("Copy password", "password", v.password),
+                     ("Copy expiry date (MMYY)", "card_expiry", v.card_expiry),
+                     ("Copy card code", "card_code", v.card_code), ("Copy URL", "url", v.url))
+            if v.username and v.username != v.card_number:  # a card that is also a login (CombineCardLogin)
+                items += (("Copy username", "login_username", v.username),)
+            if v.totp:
+                items += (("Copy one-time code", "login_otp", v.totp),)
+        else:
+            items = (("Copy username", "username", v.username), ("Copy password", "password", v.password),
+                     ("Copy one-time code", "otp", v.totp), ("Copy URL", "url", v.url))
         for text, kind, ok in items:
             a = QAction(text, m)
             a.setEnabled(bool(ok))

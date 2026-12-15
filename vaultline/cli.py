@@ -42,6 +42,7 @@ batch file: a JSON list of ops, e.g.
    {"op": "folder-move", "folder": "Other", "to": "Archive"},
    {"op": "folder-delete", "folder": "Junk"},
    {"op": "merge", "keep": "3f2a9c", "drop": "81bb02"},
+   {"op": "combine", "card": "3f2a9c", "login": "81bb02"},
    {"op": "copy", "ids": ["3f2a9c"], "to": "Shared/Business"},
    {"op": "share", "ids": ["3f2a9c"], "with": ["Sam"]}]
   share: keep linked copies in vaults managed from this database (Settings > Shared vaults);
@@ -51,6 +52,11 @@ batch file: a JSON list of ops, e.g.
   the originals go to the recycle bin). merge: two entries for the same login in one vault;
   keep's empty fields (one-time code, URL, notes, custom fields) are filled from drop, then
   drop is binned. Refused if the passwords, codes or other fields differ (no values shown).
+  combine: a card and its online-banking login become one entry: the card gets the login's
+  username and password (a PIN already in the card's password moves to a hidden "PIN" field;
+  without one, an empty "PIN" field is added to fill in later),
+  plus the login's code, notes, websites and fields; the login is binned. A field that differs
+  is refused unless "keep_card": true (the card's value is kept; the login's stays in the bin).
 """
 from __future__ import annotations
 

@@ -1,6 +1,7 @@
 """Tests for OTP handling and sync-safe vault saving. Run: python -m pytest -q"""
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from pykeepass import PyKeePass, create_database
 
 from vaultline import otp as otplib
 from vaultline import passgen
-from vaultline.vault import CustomField, EntryEdit, FileUnreadable, IconUpdate, Vault, WrongCredentials
+from vaultline.vault import CustomField, DeleteEntries, EntryEdit, FileUnreadable, IconUpdate, Vault, WrongCredentials
 
 PW = "correct horse battery staple"
 SECRET = "JBSWY3DPEHPK3PXP"
@@ -368,3 +369,60 @@ def test_error_messages_wrap_and_copy_in_full(qapp):
     assert QApplication.clipboard().text() == f"Not saved: {msg}"
     toast.show_message("Copied", "password", "ok")  # ordinary notices: no button, clicks pass through
     assert not toast.copy_btn.isVisibleTo(toast)
+
+
+def test_combine_card_login_takes_the_login_icon(db, tmp_path, qapp):
+    from vaultline.vault import CombineCardLogin
+    v = make_vault(db, tmp_path)
+    v.open()
+    edit = new("Card", password="")
+    edit.custom = [CustomField("card_number", "4111111111111111", True)]
+    snap, _ = v.save_entry(edit)
+    login = next(e for e in snap.entries if e.title == "Email")
+    card = next(e for e in snap.entries if e.title == "Card")
+    assert card.is_card
+    snap, _ = v.save([IconUpdate({login.uuid: _png("#00ff00")})])
+    icon = next(e for e in snap.entries if e.uuid == login.uuid).icon_uuid
+    snap, _ = v.save([CombineCardLogin(card.uuid, login.uuid)])
+    kept = next(e for e in snap.entries if e.uuid == card.uuid)
+    assert icon and kept.icon_uuid == icon and "icon" in v.last_report[0]["filled"]
+
+
+def test_refused_change_does_not_ride_along_with_the_next_save(db, tmp_path):
+    from vaultline.vault import CombineCardLogin, VaultError
+    v = make_vault(db, tmp_path)
+    v.open()
+    snap, _ = v.save_entry(new("Kept out"))
+    email = next(e for e in snap.entries if e.title == "Email")
+    kept = next(e for e in snap.entries if e.title == "Kept out")
+    with pytest.raises(VaultError):  # the first change applies in memory, the second is refused
+        v.save([DeleteEntries([kept.uuid]), CombineCardLogin(email.uuid, kept.uuid)])
+    snap, _ = v.save_entry(new("Later"))
+    assert any(e.title == "Kept out" for e in snap.entries)
+    assert any(e.title == "Kept out" for e in Vault(str(db), PW, None, tmp_path / "b2").open().entries)
+
+
+def test_file_exists_from_a_rename_that_went_through(db, tmp_path, monkeypatch):
+    from vaultline import vault as vmod
+    v = make_vault(db, tmp_path)
+    v.open()
+    real = os.replace
+
+    def replace_then_complain(src, dst):  # Google Drive for desktop, 2026-12-08
+        real(src, dst)
+        raise FileExistsError(17, "File exists", str(src))
+    monkeypatch.setattr(vmod.os, "replace", replace_then_complain)
+    snap, _ = v.save_entry(new("Saved"))
+    assert any(e.title == "Saved" for e in snap.entries)
+    assert not list(db.parent.glob(".*vaultline-tmp"))
+
+    def always_complain(src, dst):
+        raise FileExistsError(17, "File exists", str(src))
+    monkeypatch.setattr(vmod.os, "replace", always_complain)
+    monkeypatch.setattr(vmod.time, "sleep", lambda s: None)
+    with pytest.raises(vmod.VaultError, match="Could not replace"):
+        v.save_entry(new("Not saved"))
+    monkeypatch.setattr(vmod.os, "replace", real)
+    snap, _ = v.save_entry(new("After"))
+    titles = {e.title for e in snap.entries}
+    assert "After" in titles and "Not saved" not in titles  # the failed one didn't come along

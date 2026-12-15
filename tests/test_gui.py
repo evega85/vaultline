@@ -1332,3 +1332,33 @@ def test_big_list_makes_rows_only_near_the_screen(setup):
         QTest.keyClick(view.search, Qt.Key_Down)
     app.processEvents()
     assert view.list.currentRow() in view._rows
+
+
+def test_card_that_is_also_a_login_shows_username_and_code(setup, monkeypatch):
+    app, win, vc, clip, db = setup
+    kp = PyKeePass(str(db), password=PW)
+    e = kp.add_entry(kp.root_group, "Bank card", "4111111111111111", "online-pw", force_creation=True,
+                     otp="otpauth://totp/Bank?secret=JBSWY3DPEHPK3PXP")
+    e._set_string_field("card_number", "4111111111111111", True)
+    e._set_string_field("PIN", "", True)
+    kp.save()
+    unlock(app, win, vc)
+    view = win.vault_view
+    assert wait_for(app, lambda: any(v.title == "Bank card" for v in view._views), 20)
+    seen = {}
+
+    def check(dlg):
+        dlg.show()
+        app.processEvents()
+        seen.update(card=dlg._card, user=dlg.sec_username.isVisible(), otp=dlg.sec_otp.isVisible(),
+                    rows=[r.key.text() for r in dlg._rows])
+        dlg.title.setText("Bank card 2")
+        dlg._accept()
+        return dlg.result()
+
+    edit_with(monkeypatch, check)
+    _click_row(app, view, "Bank card", double=True)
+    assert seen == {"card": True, "user": True, "otp": True, "rows": ["PIN"]}
+    assert wait_for(app, lambda: any(v.title == "Bank card 2" for v in view._views), 20)
+    k = PyKeePass(str(db), password=PW).find_entries(title="Bank card 2", first=True)
+    assert k.otp and k.username == "4111111111111111" and "PIN" in k.custom_properties

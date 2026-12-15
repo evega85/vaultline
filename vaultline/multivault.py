@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from .vault import (ChangeMasterPassword, CopyEntries, CopyFolder, CreateFolder, DeleteEntries, DeleteFolder, EntryEdit, GroupView, IconUpdate,
-                    ImportEntries, MergeDuplicate, MoveEntries, MoveFolder, NormalizeCards, NormalizePasskeys, RenameFolder, Snapshot, UpdateEntry,
+                    CombineCardLogin, ImportEntries, MergeDuplicate, MoveEntries, MoveFolder, NormalizeCards, NormalizePasskeys, RenameFolder, Snapshot, UpdateEntry,
                     VaultError)
 
 AUTOOPEN_GROUP = "AutoOpen"
@@ -304,9 +304,10 @@ class Router:
             return [(k, type(change)(us)) for k, us in by.items()]
         if isinstance(change, UpdateEntry):
             return [(self.of(change.uuid), change)]
-        if isinstance(change, MergeDuplicate):
-            key = self.of(change.keep)
-            if self.of(change.drop) != key:
+        if isinstance(change, (MergeDuplicate, CombineCardLogin)):
+            a, b = (change.keep, change.drop) if isinstance(change, MergeDuplicate) else (change.card, change.login)
+            key = self.of(a)
+            if self.of(b) != key:
                 raise VaultError("Those two are in different vaults: move them into the same one first.")
             return [(key, change)]
         if isinstance(change, IconUpdate):

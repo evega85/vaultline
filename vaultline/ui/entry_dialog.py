@@ -716,9 +716,9 @@ class EntryDialog(QDialog):
         self._card = on
         for w in (self.sec_card_number, self.sec_code, self.sec_holder, self.sec_phone):
             w.setVisible(on)
-        if on:
-            self.sec_username.hide()
-            self.sec_otp.hide()
+        if on:  # shown only for a card that is also a login (CombineCardLogin), so they can be edited
+            self.sec_username.setVisible(bool(self.username.text().strip()))
+            self.sec_otp.setVisible(bool(self.otp.text().strip()))
             self.sec_url.label.setText("Website (login page)")
 
     # ---- custom fields ---------------------------------------------------------
@@ -877,7 +877,7 @@ class EntryDialog(QDialog):
             custom += identity_fields(values)
 
         otp_text = self.otp.text().strip()
-        if self._card or (self._original and otp_text == (self._original.otp or "").strip()):
+        if (self._card and self.sec_otp.isHidden()) or                 (self._original and otp_text == (self._original.otp or "").strip()):
             otp_uri = None  # unchanged: leave the stored OTP fields exactly as they are
         else:
             otp_uri = otplib.normalize(otp_text, title, self.username.text().strip())

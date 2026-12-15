@@ -6,8 +6,8 @@ import re
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QPixmap
-from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QMenu, QPushButton,
+from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QPixmap
+from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QMenu, QPushButton,
                                QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from .. import icons, identity as idlib, otp as otplib, theme
@@ -71,6 +71,28 @@ def _tool(glyph: str, tip: str) -> QToolButton:
     return b
 
 
+class _NotesLabel(QLabel):
+    """Selectable label whose display has invisible wrap points; copies never include them."""
+
+    def _copy_selection(self) -> None:
+        text = self.selectedText().replace("\u200b", "")
+        if text:
+            QApplication.clipboard().setText(text)
+
+    def keyPressEvent(self, e) -> None:
+        if e.matches(QKeySequence.Copy):
+            self._copy_selection()
+            return
+        super().keyPressEvent(e)
+
+    def contextMenuEvent(self, e) -> None:
+        menu = QMenu(self)
+        act = menu.addAction("Copy")
+        act.setEnabled(self.hasSelectedText())
+        act.triggered.connect(self._copy_selection)
+        menu.exec(e.globalPos())
+
+
 class _Field(QWidget):
     def __init__(self, label: str, value: str, panel: "DetailPanel", secret: bool = False,
                  mono: bool = False, url: bool = False, wrap: bool = False, copy_value: str | None = None,
@@ -86,7 +108,7 @@ class _Field(QWidget):
         lay.addWidget(lab)
         row = QHBoxLayout()
         row.setSpacing(2)
-        self.text = QLabel()
+        self.text = _NotesLabel() if wrap else QLabel()
         self.text.setWordWrap(True)
         if wrap:  # notes: free text, selectable. Other values use the copy button,
             # since their display may contain invisible wrap points.
@@ -129,7 +151,7 @@ class _Field(QWidget):
         if not self._shown:
             self.text.setText(_MASK)
         else:
-            self.text.setText(self._value if self._wrap else _breakable(self._value))
+            self.text.setText(_breakable(self._value))
 
 
 class _OtpField(QWidget):
@@ -151,9 +173,8 @@ class _OtpField(QWidget):
         row.addSpacing(8)
         row.addWidget(self.secs)
         row.addStretch()
-        if not view.is_card:
-            row.addWidget(panel.field_fill_button("otp", "one-time code"))
-        copy = _tool(icons.COPY, "Copy code (Ctrl+T)")
+        row.addWidget(panel.field_fill_button("otp", "one-time code"))
+        copy = _tool(icons.COPY, "Copy code" if view.is_card else "Copy code (Ctrl+T)")  # Ctrl+T: card code
         copy.clicked.connect(lambda: panel.copy_text.emit("OTP", otplib.current(self.totp)[0]))
         row.addWidget(copy)
         lay.addLayout(row)

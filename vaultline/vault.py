@@ -45,6 +45,7 @@ STANDARD_FIELDS = ("Title", "UserName", "Password", "URL", "Notes")
 
 # Cards use the field names KeePassXC's Bitwarden importer creates, so imported cards just work:
 CARD_NUMBER_KEY = "card_number"
+PIN_KEY = "PIN"  # where a card's PIN goes when its banking login is combined in (CombineCardLogin)
 CARD_CODE_KEY = "card_code"
 CARD_MONTH_KEY = "card_expMonth"
 CARD_YEAR_KEY = "card_expYear"
@@ -509,6 +510,21 @@ class MergeDuplicate:
     drop: str
 
 
+@dataclass
+class CombineCardLogin:
+    """A card and its online-banking login, in one database, made into one entry (owner's design,
+    2026-12-08): the card keeps its own fields and title, and gets the login's username and password;
+    a card PIN already in the password moves to a protected "PIN" field (made empty, to fill in later,
+    when the card had none). The login's one-time code,
+    notes, websites, custom and passkey fields and tags fill what the card has empty, as in
+    MergeDuplicate, and its site icon if the card has none; the login goes to the recycle bin.
+    Refused when the usernames, one-time codes, a field (unless keep_card) or an existing PIN field
+    differ, or the login has attachments. Reported by field name only."""
+    card: str
+    login: str
+    keep_card: bool = False  # a field (not the code) holding different values: keep the card's, report the name
+
+
 @dataclass(frozen=True)
 class TransferItem:
     """An entry or folder taken out of one database (Vault.export) to add to another."""
@@ -835,26 +851,32 @@ class Vault:
                 merged = True
 
             new_password = None
-            for change in changes:
-                if isinstance(change, ChangeMasterPassword):
-                    new_password = change.new_password
-                    self._kp.password = new_password
-                else:
-                    self._apply(change)
-            buf = io.BytesIO()
-            self._kp.save(buf)
-            data = buf.getvalue()
-            # never write something we cannot read back (with the new password, if changed)
-            verified = self._parse(data, password=new_password)
+            try:
+                for change in changes:
+                    if isinstance(change, ChangeMasterPassword):
+                        new_password = change.new_password
+                        self._kp.password = new_password
+                    else:
+                        self._apply(change)
+                buf = io.BytesIO()
+                self._kp.save(buf)
+                data = buf.getvalue()
+                # never write something we cannot read back (with the new password, if changed)
+                verified = self._parse(data, password=new_password)
 
-            # Did a sync land while we were encrypting? Then start over on top of it.
-            if _sha(self._read_disk()) != disk_sha:
-                self._kp = None
-                self._sha = None
-                continue
+                # Did a sync land while we were encrypting? Then start over on top of it.
+                if _sha(self._read_disk()) != disk_sha:
+                    self._kp = None
+                    self._sha = None
+                    continue
 
-            self._backup(disk)
-            self._atomic_write(data)
+                self._backup(disk)
+                self._atomic_write(data)
+            except BaseException:
+                # A refused or failed save must not leave its changes in memory, or the next save
+                # would write them anyway: go back to the file as it was read.
+                self._discard_unsaved(disk, disk_sha)
+                raise
             self._kp = verified
             self._sha = _sha(data)
             if new_password is not None:
@@ -958,6 +980,8 @@ class Vault:
             self._apply_transfer(change)
         elif isinstance(change, MergeDuplicate):
             self._merge_duplicate(change)
+        elif isinstance(change, CombineCardLogin):
+            self._combine_card_login(change)
         elif hasattr(change, "apply_to"):  # sharing.py's changes
             change.apply_to(self)
         else:
@@ -1202,20 +1226,16 @@ class Vault:
                 dest._element.append(el)
         self.last_touched.extend(self.last_transfer.values())
 
-    def _merge_duplicate(self, change: MergeDuplicate) -> None:
-        if change.keep == change.drop:
-            raise VaultError("Pick two different entries to merge")
-        keep, drop = self._entry(change.keep), self._entry(change.drop)
-        kf = {k: (v, p) for k, v, p in _string_items(keep)}
-        df = {k: (v, p) for k, v, p in _string_items(drop)}
-        title = kf.get("Title", ("", False))[0] or "untitled"
-        if kf.get("Password", ("",))[0] != df.get("Password", ("",))[0]:
-            raise VaultError(f"“{title}”: the passwords differ, so it wasn't merged. Decide which one is right first.")
+    def _absorb_plan(self, kf: dict, df: dict, title: str, verb: str, kept: list | None = None):
+        """What `drop`'s fields (df) would add to `keep` (kf): one-time code, notes, custom and passkey
+        fields it has empty, and websites it lacks. Title, username and password are the caller's.
+        Returns (filled keys, new websites, keep's extra websites, df with URL filled in).
+        Raises when the one-time codes or a field differ (by field name only)."""
         if any(k in kf for k in OTP_FIELDS) and any(k in df for k in OTP_FIELDS):
             ko = otplib.from_fields({k: v for k, (v, _p) in kf.items()})
             do = otplib.from_fields({k: v for k, (v, _p) in df.items()})
             if (ko.secret if ko else None) != (do.secret if do else None):
-                raise VaultError(f"“{title}”: the one-time codes differ, so it wasn't merged.")
+                raise VaultError(f"“{title}”: the one-time codes differ, so it wasn't {verb}.")
         has_otp = any(kf.get(k, ("",))[0] for k in OTP_FIELDS)
         conflicts, filled = [], []
         for key, (value, protected) in df.items():
@@ -1229,8 +1249,10 @@ class Vault:
                     conflicts.append(key)
                 continue
             filled.append(key)
-        if conflicts:
-            raise VaultError(f"“{title}”: {', '.join(sorted(conflicts))} differ, so it wasn't merged.")
+        if conflicts and kept is not None:  # the caller asked to keep keep's values
+            kept.extend(sorted(conflicts))
+        elif conflicts:
+            raise VaultError(f"“{title}”: {', '.join(sorted(conflicts))} differ, so it wasn't {verb}.")
         keep_urls = [v for k, (v, _p) in sorted(kf.items(), key=lambda kv: _url_order(kv[0])) if is_url_field(k) and v]
         seen_urls = {u.casefold().rstrip("/") for u in (kf.get("URL", ("",))[0], *keep_urls) if u}
         new_urls = []
@@ -1242,22 +1264,94 @@ class Vault:
         if new_urls and not kf.get("URL", ("",))[0]:  # keep had no website: the first fills it
             filled.append("URL")
             df = {**df, "URL": (new_urls.pop(0), False)}
+        return filled, new_urls, keep_urls, df
+
+    @staticmethod
+    def _absorb_apply(keep, drop, kf: dict, filled: list, new_urls: list, keep_urls: list, df: dict) -> None:
+        """Write what _absorb_plan found (history saved by the caller); adds "more_urls" to `filled`."""
+        for key in filled:
+            _remove_field(keep, key)
+            keep._set_string_field(key, df[key][0], df[key][1])
+        if new_urls:  # the whole list again, so new names never collide with imported ones
+            for key in [k for k in kf if is_url_field(k)]:
+                _remove_field(keep, key)
+            for n, u in enumerate(keep_urls + new_urls):
+                keep._set_string_field("KP2A_URL" if n == 0 else f"KP2A_URL_{n}", u, False)
+            filled.append("more_urls")
+        keep.tags = list(dict.fromkeys([*(keep.tags or []), *(drop.tags or [])]))
+
+    def _merge_duplicate(self, change: MergeDuplicate) -> None:
+        if change.keep == change.drop:
+            raise VaultError("Pick two different entries to merge")
+        keep, drop = self._entry(change.keep), self._entry(change.drop)
+        kf = {k: (v, p) for k, v, p in _string_items(keep)}
+        df = {k: (v, p) for k, v, p in _string_items(drop)}
+        title = kf.get("Title", ("", False))[0] or "untitled"
+        if kf.get("Password", ("",))[0] != df.get("Password", ("",))[0]:
+            raise VaultError(f"“{title}”: the passwords differ, so it wasn't merged. Decide which one is right first.")
+        filled, new_urls, keep_urls, df = self._absorb_plan(kf, df, title, "merged")
         if filled or new_urls or set(drop.tags or []) - set(keep.tags or []):
             keep.save_history()
-            for key in filled:
-                _remove_field(keep, key)
-                keep._set_string_field(key, df[key][0], df[key][1])
-            if new_urls:  # the whole list again, so new names never collide with imported ones
-                for key in [k for k in kf if is_url_field(k)]:
-                    _remove_field(keep, key)
-                for n, u in enumerate(keep_urls + new_urls):
-                    keep._set_string_field("KP2A_URL" if n == 0 else f"KP2A_URL_{n}", u, False)
-                filled.append("more_urls")
-            keep.tags = list(dict.fromkeys([*(keep.tags or []), *(drop.tags or [])]))
+            self._absorb_apply(keep, drop, kf, filled, new_urls, keep_urls, df)
             keep.touch(modify=True)
         self._kp.trash_entry(drop)
         self.last_touched.append(keep.uuid.hex)
         self.last_report.append({"merged": change.keep, "title": title, "removed": change.drop,
+                                 "filled": sorted("otp" if k in OTP_FIELDS else k for k in filled)})
+
+    def _combine_card_login(self, change: CombineCardLogin) -> None:
+        if change.card == change.login:
+            raise VaultError("Pick a card and a different login to combine")
+        card, login = self._entry(change.card), self._entry(change.login)
+        kf = {k: (v, p) for k, v, p in _string_items(card)}
+        df = {k: (v, p) for k, v, p in _string_items(login)}
+        title = kf.get("Title", ("", False))[0] or "untitled"
+        ltitle = df.get("Title", ("", False))[0] or "untitled"
+        if not kf.get(CARD_NUMBER_KEY, ("",))[0]:
+            raise VaultError(f"“{title}” isn't a card (or uses the old layout: tidy cards first).")
+        if CARD_NUMBER_KEY in df:
+            raise VaultError(f"“{ltitle}” is a card, not a login.")
+        if login._element.find("Binary") is not None:
+            raise VaultError(f"“{ltitle}” has attachments, so it wasn't combined.")
+        user, cuser = df.get("UserName", ("",))[0], kf.get("UserName", ("",))[0]
+        if user and cuser and user != cuser:
+            raise VaultError(f"“{title}”: the usernames differ, so it wasn't combined.")
+        pin, pw = kf.get("Password", ("",))[0], df.get("Password", ("",))[0]
+        move_pin = bool(pin) and pin != pw
+        if move_pin and (kf.get(PIN_KEY, ("",))[0] not in ("", pin) or df.get(PIN_KEY, ("",))[0] not in ("", pin)):
+            raise VaultError(f"“{title}”: there's already a different {PIN_KEY} field, so it wasn't combined.")
+        kept: list = []
+        filled, new_urls, keep_urls, df = self._absorb_plan(kf, df, title, "combined",
+                                                            kept if change.keep_card else None)
+        card.save_history()
+        self._absorb_apply(card, login, kf, filled, new_urls, keep_urls, df)
+        if move_pin:
+            _remove_field(card, PIN_KEY)
+            card._set_string_field(PIN_KEY, pin, True)
+        elif PIN_KEY not in kf and PIN_KEY not in df:  # an empty one to fill in later (owner's request)
+            card._set_string_field(PIN_KEY, "", True)
+        if user and not cuser:
+            card._set_string_field("UserName", user, kf.get("UserName", ("", False))[1] or df["UserName"][1])
+            filled.append("UserName")
+        if pw != pin:
+            _remove_field(card, "Password")
+            card._set_string_field("Password", pw, True)
+            filled.append("Password")
+        icon = login._element.find("CustomIconUUID")
+        if card._element.find("CustomIconUUID") is None and icon is not None and icon.text:
+            el = etree.Element("CustomIconUUID")  # the login's site icon (stays in Meta: the card uses it now)
+            el.text = icon.text
+            icon_id = card._element.find("IconID")
+            if icon_id is not None:
+                icon_id.addnext(el)
+            else:
+                card._element.append(el)
+            filled.append("icon")
+        card.touch(modify=True)
+        self._kp.trash_entry(login)
+        self.last_touched.append(card.uuid.hex)
+        self.last_report.append({"combined": change.card, "title": title, "removed": change.login,
+                                 "pin_moved": move_pin, "kept_card": kept,
                                  "filled": sorted("otp" if k in OTP_FIELDS else k for k in filled)})
 
     def digest(self, entry_uuid: str) -> str:
@@ -1345,10 +1439,16 @@ class Vault:
             try:
                 os.replace(tmp, self.path)
                 break
-            except PermissionError as exc:
+            except (PermissionError, FileExistsError) as exc:
+                # Google Drive for desktop (G:) can answer "File exists" for a rename that it then
+                # finishes anyway (seen 2026-12-08): if our bytes are in place, it worked.
+                if isinstance(exc, FileExistsError) and not tmp.exists() and self._written_ok(data):
+                    return
                 last_err = exc
                 time.sleep(0.25)
         else:
+            if not tmp.exists() and self._written_ok(data):
+                return
             try:
                 tmp.unlink()
             except OSError:
@@ -1366,6 +1466,12 @@ class Vault:
         if not self._written_ok(data):
             raise VaultError("The database file did not save correctly on this drive. Your last good copy "
                              f"is in {self._backup_dir}")
+
+    def _discard_unsaved(self, disk: bytes, disk_sha: str) -> None:
+        try:
+            self._kp, self._sha = self._parse(disk), disk_sha
+        except Exception:
+            self._kp, self._sha = None, None  # the next save reads the disk again
 
     def _written_ok(self, data: bytes) -> bool:
         try:

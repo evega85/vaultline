@@ -22,9 +22,11 @@ from shiboken6 import isValid
 import re
 
 from . import identity as idlib, pipe_name
+from .autotype import is_autoopen_entry
+from .sharing import KEY_LINKS, parse_links
 from .agent_access import AccessRefused, AgentGate, client_process, log_access, shared_folder_path, shared_ids_for
 from .controller import VaultController
-from .vault import (CopyEntries, CreateFolder, DeleteEntries, DeleteFolder, EntryView, MergeDuplicate, MoveEntries, MoveFolder, NormalizeCards, NormalizePasskeys,
+from .vault import (CombineCardLogin, CopyEntries, CreateFolder, DeleteEntries, DeleteFolder, EntryView, MergeDuplicate, MoveEntries, MoveFolder, NormalizeCards, NormalizePasskeys,
                     RenameFolder, Snapshot, UpdateEntry, card_fixes, CustomField, EntryEdit)
 
 PIPE_NAME = pipe_name("cli")
@@ -53,6 +55,8 @@ def entry_meta(v: EntryView) -> dict:
         "url": v.url,
         "more_urls": list(v.extra_urls),
         "shared_with": list(v.shares),
+        "share_links": {vid: link.get("copy", "") for vid, link in  # copy ids only, no values
+                        parse_links(v.data.get(KEY_LINKS)).items()},
         "folder": v.group.replace(" / ", "/"),
         "folder_id": v.group_uuid,
         "tags": list(v.tags),
@@ -446,6 +450,14 @@ class CliServer(QObject):
             keep, drop = self._entry(snap, op["keep"]), self._entry(snap, op["drop"])
             self._guard_shared(snap, [drop.group_uuid], keep.group_uuid)
             return [MergeDuplicate(keep.uuid, drop.uuid)], f"merged {keep.title}"
+        if kind == "combine":  # a card and its banking login; values move inside the app, none here
+            card, login = self._entry(snap, op["card"]), self._entry(snap, op["login"])
+            if not card.is_card or login.is_card:
+                raise CliError(f"combine needs a card and a login: {card.title} / {login.title}")
+            if is_autoopen_entry(login):
+                raise CliError("AutoOpen entries can't be combined")
+            self._guard_shared(snap, [login.group_uuid], card.group_uuid)
+            return [CombineCardLogin(card.uuid, login.uuid, keep_card=bool(op.get("keep_card")))],                 f"combined {login.title} into {card.title}"
         if kind == "delete":
             ids = [self._entry(snap, i).uuid for i in self._list(op, "ids")]
             return [DeleteEntries(ids)], f"moved {len(ids)} to the recycle bin"

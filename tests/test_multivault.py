@@ -499,3 +499,125 @@ def test_copy_keeps_the_original(qapp, vc, tmp_path):
     vc.apply([CopyEntries([email.uuid], new_group="Work")], token="same")
     assert wait_for(qapp, lambda: got[-1][0] == "same")
     assert len(PyKeePass(str(main), PW).find_entries(title="Email")) == 2
+
+
+def _card(kp, title, number="4111111111111111", pin=""):
+    e = kp.add_entry(kp.root_group, title, "", pin, url="https://bank.example", force_creation=True)
+    e._set_string_field("card_number", number, True)
+    e._set_string_field("card_code", "123", True)
+    return e
+
+
+def test_combine_card_login_moves_pin_and_takes_login(tmp_path):
+    from vaultline.vault import CombineCardLogin
+    db = tmp_path / "C.kdbx"
+    kp = create_database(str(db), password=SPW)
+    card = _card(kp, "Bank CC", pin="4321")
+    login = kp.add_entry(kp.root_group, "Bank", "4111111111111111", "online-pw", url="https://login.bank.example",
+                         notes="security q", tags=["bank"], force_creation=True,
+                         otp="otpauth://totp/Bank?secret=JBSWY3DPEHPK3PXP")
+    login.set_custom_property("Branch", "12")
+    plain = _card(kp, "Bank Debit", number="5500000000000004")
+    login2 = kp.add_entry(kp.root_group, "Bank 2", "5500000000000004", "pw2", force_creation=True)
+    kp.save()
+    v = Vault(str(db), SPW, None, tmp_path / "bk")
+    v.open()
+    v.save([CombineCardLogin(card.uuid.hex, login.uuid.hex), CombineCardLogin(plain.uuid.hex, login2.uuid.hex)])
+    rep = v.last_report
+    assert rep[0]["pin_moved"] is True and rep[1]["pin_moved"] is False
+    assert {"Password", "UserName", "Notes", "otp", "Branch", "more_urls"} <= set(rep[0]["filled"])
+    for secret in ("online-pw", "JBSW", "security q", "4111111111111111"):
+        assert secret not in repr(rep)  # field names only (ids are random hex, so no short values)
+    k = PyKeePass(str(db), SPW)
+    c = k.find_entries(uuid=card.uuid, first=True)
+    assert c.title == "Bank CC" and c.username == "4111111111111111" and c.password == "online-pw"
+    assert c.get_custom_property("PIN") == "4321" and c.get_custom_property("card_number") == "4111111111111111"
+    pin_el = [s for s in c._element.findall("String") if s.findtext("Key") == "PIN"][0]
+    assert pin_el.find("Value").get("Protected") == "True"
+    assert c.otp and c.notes == "security q" and c.get_custom_property("Branch") == "12" and c.tags == ["bank"]
+    assert c.url == "https://bank.example" and c.get_custom_property("KP2A_URL") == "https://login.bank.example"
+    assert len(c.history) == 1 and c.history[0].password == "4321"  # the old version is kept
+    assert k.find_entries(uuid=login.uuid, first=True).group.uuid == k.recyclebin_group.uuid
+    d = k.find_entries(uuid=plain.uuid, first=True)
+    assert d.password == "pw2" and d.get_custom_property("PIN") in ("", None) and "PIN" in d.custom_properties
+
+
+def test_combine_card_login_refusals(tmp_path):
+    from vaultline.vault import CombineCardLogin
+    db = tmp_path / "R.kdbx"
+    kp = create_database(str(db), password=SPW)
+    card = _card(kp, "Card", pin="1111")
+    card._set_string_field("PIN", "2222", True)
+    other_card = _card(kp, "Other card", number="5500000000000004")
+    named = _card(kp, "Named", number="378282246310005")
+    named.username = "someone"
+    login = kp.add_entry(kp.root_group, "Login", "me", "pw", force_creation=True)
+    kp.save()
+    v = Vault(str(db), SPW, None, tmp_path / "bk")
+    v.open()
+    for ch, why in ((CombineCardLogin(card.uuid.hex, login.uuid.hex), "different PIN"),
+                    (CombineCardLogin(other_card.uuid.hex, card.uuid.hex), "is a card"),
+                    (CombineCardLogin(login.uuid.hex, other_card.uuid.hex), "isn't a card"),
+                    (CombineCardLogin(named.uuid.hex, login.uuid.hex), "usernames differ")):
+        with pytest.raises(VaultError, match=why):
+            v.save([ch])
+    k = PyKeePass(str(db), SPW)
+    assert k.find_entries(uuid=login.uuid, first=True).password == "pw"  # nothing written
+
+
+def test_cli_combine_op(qapp, tmp_path, monkeypatch):
+    from vaultline.cli_server import CliError, CliServer
+    monkeypatch.setattr(ctlmod, "BACKUP_DIR", tmp_path / "backups")
+    db = tmp_path / "Main.kdbx"
+    kp = create_database(str(db), password=SPW)
+    card = _card(kp, "Bank CC", pin="4321")
+    login = kp.add_entry(kp.root_group, "Bank", "4111111111111111", "online-pw", force_creation=True)
+    kp.save()
+    vc = ctlmod.VaultController(Config(auto_download_icons=False, cli_enabled=True))
+    server = CliServer(vc)
+
+    def wait(cond, t=20):
+        end = time.monotonic() + t
+        while time.monotonic() < end:
+            qapp.processEvents()
+            if cond():
+                return True
+            time.sleep(0.05)
+        return False
+    try:
+        vc.unlock(str(db), SPW, None)
+        assert wait(lambda: vc.snapshot is not None)
+        c, l = card.uuid.hex[:8], login.uuid.hex[:8]
+        with pytest.raises(CliError, match="needs a card and a login"):
+            server._change(vc.snapshot, {"op": "combine", "card": l, "login": c})
+        changes, summary = server._change(vc.snapshot, {"op": "combine", "card": c, "login": l})
+        assert summary == "combined Bank into Bank CC"
+        vc.apply(changes)
+        assert wait(lambda: len(vc.snapshot.entries) == 1)
+    finally:
+        server.server.close()
+        dispose(vc)
+    k = PyKeePass(str(db), SPW)
+    e = k.find_entries(uuid=card.uuid, first=True)
+    assert e.password == "online-pw" and e.get_custom_property("PIN") == "4321"
+
+
+def test_combine_keep_card_values(tmp_path):
+    from vaultline.vault import CombineCardLogin
+    db = tmp_path / "K.kdbx"
+    kp = create_database(str(db), password=SPW)
+    card = _card(kp, "Card")
+    card.set_custom_property("Phone", "1-800-555-0100")
+    login = kp.add_entry(kp.root_group, "Login", "me", "pw", force_creation=True)
+    login.set_custom_property("Phone", "18005550100")
+    login.set_custom_property("Branch", "12")
+    kp.save()
+    v = Vault(str(db), SPW, None, tmp_path / "bk")
+    v.open()
+    with pytest.raises(VaultError, match="Phone differ"):
+        v.save([CombineCardLogin(card.uuid.hex, login.uuid.hex)])
+    v.save([CombineCardLogin(card.uuid.hex, login.uuid.hex, keep_card=True)])
+    assert v.last_report[0]["kept_card"] == ["Phone"] and "0100" not in repr(v.last_report)
+    c = PyKeePass(str(db), SPW).find_entries(uuid=card.uuid, first=True)
+    assert c.get_custom_property("Phone") == "1-800-555-0100" and c.get_custom_property("Branch") == "12"
+    assert c.password == "pw" and c.username == "me"

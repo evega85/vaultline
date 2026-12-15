@@ -1368,6 +1368,7 @@ class MainWindow(QMainWindow):
             kind = "card_number"  # Ctrl+B on a card copies its number
         if view.is_card and kind == "password" and not view.password:
             kind = "card_number"  # Enter on a card without a password copies its number
+        kind = {"login_otp": "otp", "login_username": "username"}.get(kind, kind)  # a card that's also a login
         if kind == "otp":
             if view.totp is None:
                 self.toast.show_message("No OTP for this entry", kind="warn")
