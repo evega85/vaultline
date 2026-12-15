@@ -536,7 +536,7 @@ def test_cli_cards_fix_never_shows_values(setup):
     app, win, vc, clip, db = setup
     kp = PyKeePass(str(db), password=PW)
     e = kp.add_entry(kp.root_group, "Example Bank CC", "", "")
-    for k, v, prot in (("card_number", "5500000000000004", False), ("card_code", "777", True),
+    for k, v, prot in (("card_number", "5500000000000004", False), ("card_code", "4829", True),
                        ("card_expMonth", "3", False), ("card_expYear", "2028", False),
                        ("card_brand", "Mastercard", False), ("card_cardholderName", "A Sample", False),
                        ("Password_c724b", "bank-pw-xyz", True)):
@@ -559,7 +559,7 @@ def test_cli_cards_fix_never_shows_values(setup):
         wait_for(app, lambda: not t.is_alive(), 60)
         return out
 
-    secrets = ("5500000000000004", "777", "bank-pw-xyz", "03/28", "0328")
+    secrets = ("5500000000000004", "4829", "bank-pw-xyz", "03/28", "0328")
     outputs = []
     before = db.read_bytes()
     for argv in (["--json", "cards"], ["cards"], ["cards", "fix", "--dry-run"], ["--json", "list"],

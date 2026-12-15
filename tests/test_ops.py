@@ -105,7 +105,7 @@ def test_bitwarden_import_card_layout(vault, qapp):
     """Same field names KeePassXC creates when importing cards from Bitwarden (values made up)."""
     kp = PyKeePass(str(vault.path), password=PW)
     e = kp.add_entry(kp.root_group, "Example Bank CC", "", "")
-    fields = (("card_number", "5500000000000004", False), ("card_code", "777", True),
+    fields = (("card_number", "5500000000000004", False), ("card_code", "4829", True),
               ("card_expMonth", "3", False), ("card_expYear", "2028", False),
               ("card_brand", "Mastercard", False), ("card_cardholderName", "E V", False),
               ("Phone", "1-800-000-0000", False), ("Password_c724b", "bank-pw", True),
@@ -116,7 +116,7 @@ def test_bitwarden_import_card_layout(vault, qapp):
     snap = vault.reload_if_changed()
     card = by_title(snap, "Example Bank CC")
     assert card.is_card and card.card_number == "5500000000000004" and card.card_last4 == "0004"
-    assert card.card_expiry == ("03", "28") and card.card_code == "777" and card.card_brand == "Mastercard"
+    assert card.card_expiry == ("03", "28") and card.card_code == "4829" and card.card_brand == "Mastercard"
     assert card.password == "bank-pw" and card.password_alias == "Password_c724b"
     assert not any(f.key.startswith("KPEX_") for f in card.custom)  # passkey hidden
     assert card.matches(["mastercard"]) and card.matches(["0004"])
@@ -161,7 +161,7 @@ def test_pin_helpers():
 # ---- card fixes (vaultline-cli cards fix) ---------------------------------------------
 def _imported_card(kp, title, alias=True, year="2028", month="3"):
     e = kp.add_entry(kp.root_group, title, "", "")
-    for k, v, prot in (("card_number", "5500000000000004", False), ("card_code", "777", False),
+    for k, v, prot in (("card_number", "5500000000000004", False), ("card_code", "4829", False),
                        ("card_expMonth", month, False), ("card_expYear", year, False),
                        ("card_brand", "Mastercard", False)):
         e._set_string_field(k, v, prot)
@@ -185,7 +185,7 @@ def test_normalize_imported_cards(vault):
 
     snap, _ = vault.save([NormalizeCards([bank_a.uuid, bank_b.uuid, by_title(snap, "One").uuid])])
     assert [r["title"] for r in vault.last_report] == ["Bank A", "Bank B"]
-    assert all("5500" not in str(r) and "777" not in str(r) for r in vault.last_report)  # no values
+    assert all("5500" not in str(r) and "4829" not in str(r) for r in vault.last_report)  # no values
     kp = PyKeePass(str(vault.path), password=PW)
     e = kp.find_entries(title="Bank A", first=True)
     assert e.password == "bank-pw" and e.get_custom_property("Password_c724b") is None
