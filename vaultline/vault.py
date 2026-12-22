@@ -170,6 +170,16 @@ class CustomField:
     protected: bool = False
 
 
+def _drop_header_hash(kp: PyKeePass) -> None:
+    """Remove Meta/HeaderHash before writing. KeePassDX puts the header's hash there, also in KDBX 4,
+    and refuses a file where it doesn't match. pykeepass writes a new header (new seeds) but keeps the
+    old hash, so one save here locked the phone out (2026-12-22). It's optional: KDBX 4 has its own
+    header hash and HMAC outside the XML."""
+    meta = kp.tree.getroot().find("Meta")
+    for el in meta.findall("HeaderHash") if meta is not None else ():
+        meta.remove(el)
+
+
 def create_vault(path: str | Path, password: str) -> None:
     """Write a new, empty KDBX 4 database (AES-256, Argon2d) that KeePassXC and KeePassium open.
 
@@ -858,6 +868,7 @@ class Vault:
                         self._kp.password = new_password
                     else:
                         self._apply(change)
+                _drop_header_hash(self._kp)
                 buf = io.BytesIO()
                 self._kp.save(buf)
                 data = buf.getvalue()

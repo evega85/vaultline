@@ -426,3 +426,19 @@ def test_file_exists_from_a_rename_that_went_through(db, tmp_path, monkeypatch):
     snap, _ = v.save_entry(new("After"))
     titles = {e.title for e in snap.entries}
     assert "After" in titles and "Not saved" not in titles  # the failed one didn't come along
+
+
+def test_save_drops_keepassdx_header_hash(db, tmp_path):
+    """KeePassDX writes Meta/HeaderHash and refuses a file where it's stale (phone locked out, 2026-12-22)."""
+    from lxml import etree
+    kp = PyKeePass(str(db), password=PW)
+    etree.SubElement(kp.tree.getroot().find("Meta"), "HeaderHash").text = "A" * 43 + "="
+    kp.save()
+    assert PyKeePass(str(db), password=PW).tree.getroot().find("Meta/HeaderHash") is not None
+
+    v = make_vault(db, tmp_path)
+    v.open()
+    v.save_entry(new("New"))
+    after = PyKeePass(str(db), password=PW)
+    assert after.tree.getroot().find("Meta/HeaderHash") is None
+    assert after.find_entries(title="New", first=True) is not None
