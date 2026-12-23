@@ -29,7 +29,7 @@ def qapp():
 
 # On CI the test process crashes (access violation) while Qt's DLLs unload, after every test has
 # passed, so the step fails. There, once pytest has printed its result, end the process with that
-# result straight away. TerminateProcess skips DLL unloading; os._exit doesn't.
+# result straight away. (Linux crashes there now and then too, on CI or not.) TerminateProcess skips DLL unloading; os._exit doesn't.
 _exit_status = None
 
 
@@ -40,7 +40,7 @@ def pytest_sessionfinish(session, exitstatus):
 
 @pytest.hookimpl(trylast=True)
 def pytest_unconfigure(config):
-    if not os.environ.get("CI") or _exit_status is None:
+    if _exit_status is None or not (os.environ.get("CI") or sys.platform.startswith("linux")):
         return
     print(f"pytest session status: {_exit_status}")
     sys.stdout.flush()

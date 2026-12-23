@@ -22,8 +22,10 @@ from ..vault import (CopyEntries, CopyFolder, CreateFolder, DeleteEntries, Delet
 from . import small_dialogs
 from .autotype_flow import AutoTypeFlow
 from .entry_dialog import EntryDialog, known_usernames
-from .floating_icon import ICON_SIZE, FloatingIcon, panel_position, screen_area
+from .floating_icon import ICON_SIZE, FloatingIcon, panel_position, screen_area, set_work_areas
+from . import kwin_place
 from .frameless import NativeFrame, available as native_frame_available
+from .linux_frame import LinuxFrame, available as linux_frame_available
 from .help_page import HelpPage
 from .pin_view import PinView
 from .settings_page import SettingsPage
@@ -118,7 +120,8 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(icons.app_icon())
-        if native_frame_available():  # our own title bar (see frameless.py); Windows still snaps/resizes it
+        own_frame = native_frame_available() or linux_frame_available()
+        if own_frame:  # our own title bar (frameless.py: Windows still snaps/resizes it; linux_frame.py)
             self.setWindowFlag(Qt.FramelessWindowHint, True)
         self.resize(820, FULL_DEFAULT_HEIGHT)
         self.setMinimumWidth(MIN_WIDTH)
@@ -135,14 +138,15 @@ class MainWindow(QMainWindow):
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(0)
         self.titlebar = TitleBar()
-        self.titlebar.set_window_buttons(native_frame_available())
+        self.titlebar.set_window_buttons(own_frame)
         self.titlebar.minimize_clicked.connect(self._minimize)
         self.titlebar.maximize_clicked.connect(lambda: self.frame.toggle_maximize())
         self.titlebar.close_clicked.connect(self.close)
         col.addWidget(self.titlebar)
         self.stack = _CurrentStack()
         col.addWidget(self.stack, 1)
-        self.frame = NativeFrame(self, self._hit, self.titlebar.max_btn, sizing_height=self._sizing_height,
+        frame_class = LinuxFrame if linux_frame_available() else NativeFrame
+        self.frame = frame_class(self, self._hit, self.titlebar.max_btn, sizing_height=self._sizing_height,
                                  vertical_resize=lambda: not self.compact)
         self.frame.size_move_started = self._size_move_started
         self.titlebar.mode_clicked.connect(self.toggle_view)
@@ -191,6 +195,14 @@ class MainWindow(QMainWindow):
         self._shrinking = False
         self.hotkey_error = ""
         self.icon = FloatingIcon()
+        # KDE Wayland: KWin places the window and the icon (an app can't move itself there)
+        self.placer = kwin_place.KWinPlacer(self) if kwin_place.available() else None
+        if self.placer is not None:
+            self.placer.work_areas.connect(self._work_areas_changed)
+            self.placer.watch(self, APP_NAME)
+            self.placer.watch(self.icon, "Vaultline icon")
+            self.frame.placer = self.placer
+            QApplication.instance().aboutToQuit.connect(self.placer.shutdown)
         self.icon.clicked.connect(self._icon_clicked)
         self.icon.moved.connect(self._icon_moved)
         self.icon.open_full.connect(lambda: self.leave_icon_mode(full=True))
@@ -531,6 +543,8 @@ class MainWindow(QMainWindow):
         self._apply_on_top(force=True)
         self.raise_()
         self.activateWindow()
+        if self.placer is not None:
+            self.placer.activate(self)
         self.focus_input()
         # Opened on a screen with other scaling: Qt may settle the size and place a moment later.
         QTimer.singleShot(0, lambda: self._settle(pos))
@@ -567,6 +581,10 @@ class MainWindow(QMainWindow):
             self.collapse_panel()
         elif time.monotonic() - self._collapsed_at > 0.4:  # (not the click that just closed it)
             self.open_panel()
+
+    def _work_areas_changed(self, areas: list) -> None:
+        set_work_areas(areas)
+        self.icon.heal("taskbar")  # out from under a taskbar, if that's where it is now
 
     def _icon_moved(self, pos: QPoint) -> None:
         self.config.icon_pos = [pos.x(), pos.y()]
@@ -685,6 +703,8 @@ class MainWindow(QMainWindow):
         self.show()
         self.raise_()
         self.activateWindow()
+        if self.placer is not None:
+            self.placer.activate(self)
         self.focus_input()
 
     def remember_geometry(self) -> None:

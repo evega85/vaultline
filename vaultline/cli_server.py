@@ -1,6 +1,6 @@
 """Local command-line endpoint inside the running app.
 
-`vaultline-cli` connects to a named pipe that only the current Windows user can
+`vaultline-cli` connects to a named pipe (a socket off Windows) that only the current user can
 open, and only while Settings > "Allow command-line access" is on and the vault
 is unlocked. It can read structure (titles, usernames, URLs, folders, field
 names) and reorganise (move, rename, tag, delete to recycle bin, folders).
@@ -21,7 +21,7 @@ from shiboken6 import isValid
 
 import re
 
-from . import identity as idlib, pipe_name
+from . import identity as idlib, pipe_address
 from .autotype import is_autoopen_entry
 from .sharing import KEY_LINKS, parse_links
 from .agent_access import AccessRefused, AgentGate, client_process, log_access, shared_folder_path, shared_ids_for
@@ -29,7 +29,7 @@ from .controller import VaultController
 from .vault import (CombineCardLogin, CopyEntries, CreateFolder, DeleteEntries, DeleteFolder, EntryView, MergeDuplicate, MoveEntries, MoveFolder, NormalizeCards, NormalizePasskeys,
                     RenameFolder, Snapshot, UpdateEntry, card_fixes, CustomField, EntryEdit)
 
-PIPE_NAME = pipe_name("cli")
+PIPE_NAME = pipe_address("cli")
 # `profile add`: short names (Bitwarden's) -> profile keys. The one place the CLI hands over values
 # to be written, and only after the user approves every value in Vaultline (see _profile_add).
 PROFILE_FIELDS = {k[len(idlib.PREFIX):]: k for k in idlib.KEYS}

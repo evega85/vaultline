@@ -1,4 +1,4 @@
-"""Clipboard copy with auto-wipe, kept out of Windows clipboard history and cloud sync."""
+"""Clipboard copy with auto-wipe, kept out of clipboard history and sync (Windows, KDE)."""
 from __future__ import annotations
 
 import sys
@@ -26,6 +26,9 @@ class SecureClipboard(QObject):
             mime.setData(_WIN_FMT.format("ExcludeClipboardContentFromMonitorProcessing"), b"\x01\x00\x00\x00")
             mime.setData(_WIN_FMT.format("CanIncludeInClipboardHistory"), b"\x00\x00\x00\x00")
             mime.setData(_WIN_FMT.format("CanUploadToCloudClipboard"), b"\x00\x00\x00\x00")
+        elif sys.platform != "darwin":
+            # KeePassXC's marker again: KDE's clipboard history and KDE Connect (phone sync) skip it.
+            mime.setData("x-kde-passwordManagerHint", b"secret")
         QGuiApplication.clipboard().setMimeData(mime)
         self._last = text
         self._timer.start(self.clear_seconds * 1000)

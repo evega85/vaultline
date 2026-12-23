@@ -32,6 +32,48 @@ def test_snap_point():
         QPoint(right - EDGE_GAP, AREA.bottom() - ICON_SIZE + 1 - EDGE_GAP)          # off screen: back on it
 
 
+def test_icon_keeps_clear_of_a_taskbar_qt_cannot_see(app, monkeypatch):
+    """KDE Wayland: Qt reports the whole screen as free; KWin says where the taskbar is."""
+    from vaultline.ui import floating_icon as fi
+    from vaultline.ui.kwin_place import KWinPlacer
+    whole = app.primaryScreen().geometry()
+    free = whole.adjusted(0, 0, -50, 0)  # a taskbar down the right side
+    corner = QPoint(whole.right() - ICON_SIZE + 1 - EDGE_GAP, whole.top())
+    clear = QPoint(free.right() - ICON_SIZE + 1 - EDGE_GAP, whole.top())
+    icon = fi.FloatingIcon()
+    try:
+        fi.set_work_areas([])
+        icon.place(corner, corner)
+        icon.show()
+        assert icon.pos() == corner
+
+        got = []
+        flat = lambda r: {"x": r.x(), "y": r.y(), "w": r.width(), "h": r.height()}
+        class Sink:  # only what _areas_reported needs of a KWinPlacer
+            work_areas = type("S", (), {"emit": staticmethod(got.append)})
+        KWinPlacer._areas_reported(Sink, __import__("json").dumps([{"screen": flat(whole), "free": flat(free)}]))
+        KWinPlacer._areas_reported(Sink, "not json")
+        assert got == [[(whole, free)]]
+        fi.set_work_areas(got[0])
+        icon.heal()
+        assert icon.pos() == clear
+
+        icon._sys_moving = icon._sys_moved = True  # dragged by the compositor and dropped on the taskbar
+        icon.move(corner)
+        dropped = []
+        icon.moved.connect(dropped.append)
+        # let go: an earlier test in this process may have left Qt's simulated button down
+        monkeypatch.setattr(fi.QGuiApplication, "mouseButtons", staticmethod(lambda: Qt.NoButton))
+        icon._finish_system_move()
+        assert icon.pos() == clear and dropped == [clear]
+
+        fi.set_work_areas([(whole.adjusted(0, 0, 100, 0), free)])  # from before a zoom change: not used
+        assert fi.screen_area(icon.frameGeometry()) == app.primaryScreen().availableGeometry()
+    finally:
+        fi.set_work_areas([])
+        icon.close()
+
+
 def test_panel_grows_out_of_the_icon():
     w = 600
     left_icon = QRect(6, 300, ICON_SIZE, ICON_SIZE)

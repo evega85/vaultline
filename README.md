@@ -10,9 +10,10 @@
 
 - **Instant search.** Start typing and the list filters as you go. Arrow keys move, Enter copies the password.
 - **One-click copy.** Every row has **User**, **Pass** and a live **one-time code** (TOTP) with a countdown. Click one to copy it.
-- **Clipboard that cleans up after itself.** Copies clear after 20 seconds and stay out of Windows clipboard history (Win+V).
+- **Clipboard that cleans up after itself.** Copies clear after 20 seconds and stay out of clipboard history (Win+V on Windows, KDE's on Linux).
 - **Cards.** Card number, password, expiry (MM / YY), card code, website and the bank's phone numbers, with **Card · Pass · Code** buttons.
 - **Safe with cloud sync.** If Google Drive, OneDrive or Dropbox updates the file (say, after you edit on your phone), Vaultline reloads it. When you save, changes made elsewhere are merged in, not overwritten.
+- **Opens without internet.** If the cloud folder can't be reached, Vaultline opens its own encrypted copy of the last version it saw, read-only, and goes back to the real file when it returns.
 - **Works alongside other KeePass apps.** It's the same standard `.kdbx` (KDBX 4) file you already use in KeePassXC and KeePassium. There's no import and no lock-in.
 - **Compact view.** Make the window narrow (or press **Ctrl+M**, or the button next to minimise) and it becomes a slim quick-search bar that grows with its results, sticks to the top of the screen, and can stay on top of other windows (📌).
 - **Auto-Type and Fill.** Press **Ctrl+Alt+A** (off by default, Settings → Auto-Type) in a login window or web page and Vaultline types the matching entry's username, Tab, password and Enter into it. Or find the entry in Vaultline and press its **Fill** button (the keyboard icon at the end of each row, or **Ctrl+Shift+V**) to type it into the window you came from. It uses the Auto-Type settings already in your `.kdbx` from KeePass or KeePassXC (on/off, custom sequence, window associations) and never changes them.
@@ -138,7 +139,7 @@ python -m venv .venv
 
 **Contributing:** issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), and read [CLAUDE.md](CLAUDE.md) for the design rules (safe saving, keeping the file compatible with other KeePass apps, and the CLI never handling secrets outside the opt-in agent folder). Use made-up data only in tests and screenshots; never commit a real vault.
 
-**Platform:** Vaultline is developed and tested on Windows 10/11. macOS and Linux may work from source but aren't tested, and the command line is Windows-only for now.
+**Platform:** Vaultline is developed and tested on Windows 10/11. Linux works from source and is tested on KDE Plasma (Wayland), including the floating icon, Fill and the command line (`python -m vaultline.cli`); other desktops may need work, and there is no Linux download yet. macOS isn't tested.
 
 ---
 

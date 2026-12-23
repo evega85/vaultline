@@ -9,15 +9,22 @@ from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMen
                                QWidget)
 
 from .. import APP_NAME, icons, theme
+from ..config import BACKUP_DIR
+from ..vault import offline_copy_path
 from .new_database import NewDatabaseDialog
 from .widgets import ErrorLabel, ElidedLabel, add_clear_button
 
 
+def _reachable(path: str) -> bool:
+    """The file is there, or Vaultline holds a local copy of it to open read-only (offline)."""
+    return Path(path).exists() or offline_copy_path(path, BACKUP_DIR).exists()
+
+
 def recent_choices(recent: list, current: str = "") -> list[dict]:
-    """Recent databases ([{"path", "keyfile"}]) that still exist, other than `current`."""
+    """Recent databases ([{"path", "keyfile"}]) that still exist (or have an offline copy), other than `current`."""
     cur = os.path.normcase(os.path.abspath(current)) if current else ""
     return [r for r in recent
-            if isinstance(r, dict) and r.get("path") and Path(r["path"]).exists()
+            if isinstance(r, dict) and r.get("path") and _reachable(r["path"])
             and os.path.normcase(os.path.abspath(r["path"])) != cur]
 
 
@@ -256,7 +263,7 @@ class UnlockView(QWidget):
             self._choose_db()
             if not self._path:
                 return
-        if not Path(self._path).exists():
+        if not _reachable(self._path):
             self.show_error("That database file no longer exists. Choose it again.")
             return
         if not self.password.text() and not self._keyfile:

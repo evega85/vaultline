@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -106,9 +107,11 @@ def log_access(outcome: str, field_name: str, title: str, entry_id: str, client:
 
 
 def client_process(sock) -> str:
-    """Name and PID of the program on the other end of the pipe (Windows), plus the program that
-    started it, for the prompt and log. The parent is a hint only: a program can choose its parent."""
+    """Name and PID of the program on the other end of the pipe, plus the program that started it,
+    for the prompt and log. The parent is a hint only: a program can choose its parent."""
     try:
+        if sys.platform.startswith("linux"):
+            return _client_process_linux(int(sock.socketDescriptor()))
         import ctypes
         from ctypes import wintypes
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -122,6 +125,27 @@ def client_process(sock) -> str:
         return f"{text}, started by {parent}" if parent else text
     except Exception:
         return "unknown program"
+
+
+def _client_process_linux(fd: int) -> str:
+    import socket
+    import struct
+    with socket.socket(fileno=os.dup(fd)) as s:  # the caller's descriptor stays open
+        pid, _, _ = struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    if pid <= 0:
+        return "unknown program"
+    text = f"{_exe_name_linux(pid) or 'unknown'} (PID {pid})"
+    with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+        ppid = int(f.read().rpartition(")")[2].split()[1])  # the name before ")" may hold spaces
+    parent = _exe_name_linux(ppid) if ppid else ""
+    return f"{text}, started by {parent}" if parent else text
+
+
+def _exe_name_linux(pid: int) -> str:
+    try:
+        return os.path.basename(os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)"))
+    except OSError:  # another user's program (systemd, sudo)
+        return ""
 
 
 def _process_info(k32, pid: int) -> tuple[str, int]:

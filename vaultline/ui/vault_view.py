@@ -1,6 +1,8 @@
 """The unlocked screen: folder filter, search bar, entry list, detail panel, footer."""
 from __future__ import annotations
 
+import time
+
 from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeyEvent, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -259,8 +261,12 @@ class VaultView(QWidget):
                                         "", vault=v.key) for v in getattr(snap, "vaults", []) if v.managed and v.vault_id]
         self._share_names = {v.vault_id: v.name for v in getattr(snap, "vaults", []) if v.managed and v.vault_id}
         failed = [v for v in getattr(snap, "vaults", []) if v.error and not v.root_uuid]
-        self.vault_banner_text.setText("\n".join(f"Couldn't open “{v.name}”: {v.error}" for v in failed))
-        self.vault_banner.setVisible(bool(failed))
+        notes = [f"Couldn't open “{v.name}”: {v.error}" for v in failed]
+        if getattr(snap, "offline", 0):
+            when = time.strftime("%b %d, %H:%M", time.localtime(snap.offline))
+            notes.insert(0, f"Offline: showing the copy last synced {when}. Changes are off until the file is back.")
+        self.vault_banner_text.setText("\n".join(notes))
+        self.vault_banner.setVisible(bool(notes))
         restore, self._restore = getattr(self, "_restore", None), None
         if restore:
             text, folder = restore
@@ -531,16 +537,18 @@ class VaultView(QWidget):
         return COMPACT_ROW_HEIGHT if self.compact else ROW_HEIGHT
 
     def compact_content_height(self) -> int | None:
-        """Height the compact window needs below its title bar; None = as tall as allowed."""
-        if self.panel.isVisible():
+        """Height the compact window needs below its title bar; None = as tall as allowed.
+        isVisibleTo(self), not isVisible(): the icon's panel is sized before it is shown, and then every
+        row counts as hidden (it opened as only the search box, owner's report 2026-12-16)."""
+        if self.panel.isVisibleTo(self):
             return None
         bottom = self._root.contentsMargins().bottom()
-        if self.new_login_btn.isVisible():
+        if self.new_login_btn.isVisibleTo(self):
             bottom += self.new_login_btn.sizeHint().height() + self._root.spacing()
-        if self.list.isVisible():
+        if self.list.isVisibleTo(self):
             shown = sum(1 for i in range(self.list.count()) if not self.list.isRowHidden(i))
             return shown * (self.row_height + 2) + bottom  # +2: the item's 1px margins
-        if self.empty.isVisible():
+        if self.empty.isVisibleTo(self):
             return self.empty.sizeHint().height() + bottom
         return bottom
 

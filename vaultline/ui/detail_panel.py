@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QPixmap
-from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QMenu, QPushButton,
+from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QMenu, QPushButton,
                                QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from .. import icons, identity as idlib, otp as otplib, theme
@@ -72,12 +72,17 @@ def _tool(glyph: str, tip: str) -> QToolButton:
 
 
 class _NotesLabel(QLabel):
-    """Selectable label whose display has invisible wrap points; copies never include them."""
+    """Selectable label whose display has invisible wrap points; copies never include them. They go through
+    `copy`, the same auto-clearing, history-free clipboard as every other field."""
+
+    def __init__(self, copy):
+        super().__init__()
+        self._copy = copy
 
     def _copy_selection(self) -> None:
         text = self.selectedText().replace("\u200b", "")
         if text:
-            QApplication.clipboard().setText(text)
+            self._copy(text)
 
     def keyPressEvent(self, e) -> None:
         if e.matches(QKeySequence.Copy):
@@ -108,7 +113,7 @@ class _Field(QWidget):
         lay.addWidget(lab)
         row = QHBoxLayout()
         row.setSpacing(2)
-        self.text = _NotesLabel() if wrap else QLabel()
+        self.text = _NotesLabel(lambda text: panel.copy_text.emit(label, text)) if wrap else QLabel()
         self.text.setWordWrap(True)
         if wrap:  # notes: free text, selectable. Other values use the copy button,
             # since their display may contain invisible wrap points.

@@ -59,6 +59,7 @@ class Config:
     newlogin_hotkey: str = "Ctrl+Alt+N"
     default_profile_uuid: str = ""   # sign-up profile whose email new logins use (hex UUID)
     newlogin_folder_uuid: str = ""   # folder new logins go in ("" = top level)
+    portal_restore_token: str = ""   # Linux: KDE's remembered "allow typing" answer (not a secret: a session id)
     pw_length: int = 20              # password generator (entry form and new logins)
     pw_upper: bool = True            # A-Z
     pw_lower: bool = True            # a-z

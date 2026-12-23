@@ -164,6 +164,21 @@ def test_search_shortcuts_and_clipboard(setup):
     view.clear_action.trigger()
     assert search.text() == "" and not view.clear_action.isVisible() and search.hasFocus()
 
+    # copies are marked so clipboard history and phone sync skip them
+    QTest.keyClick(search, Qt.Key_Return)
+    formats = " ".join(QGuiApplication.clipboard().mimeData().formats())
+    if sys.platform == "win32":
+        assert "CanIncludeInClipboardHistory" in formats
+    elif sys.platform != "darwin":
+        assert bytes(QGuiApplication.clipboard().mimeData().data("x-kde-passwordManagerHint")) == b"secret"
+
+    # text selected in the notes goes the same way
+    from vaultline.ui.detail_panel import _Field
+    field = _Field("Notes", "a made-up note", view.panel, wrap=True)
+    field.text.setSelection(2, 7)
+    field.text._copy_selection()
+    assert QGuiApplication.clipboard().text() == "made-up" and clip._last == "made-up"
+
     # clipboard wipe only clears our own value
     clip.wipe()
     assert QGuiApplication.clipboard().text() == ""
@@ -1165,8 +1180,9 @@ def test_windows_settings_and_background_start(setup, monkeypatch):
 
 def test_autostart_command_points_at_exe(monkeypatch):
     from vaultline import autostart
-    monkeypatch.setattr(autostart.sys, "executable", r"C:\Apps\Vaultline\Vaultline.exe")
-    assert autostart.command() == r'"C:\Apps\Vaultline\Vaultline.exe" --background'
+    exe = os.path.abspath(os.path.join("Apps", "Vaultline", "Vaultline.exe"))  # absolute on any system
+    monkeypatch.setattr(autostart.sys, "executable", exe)
+    assert autostart.command() == f'"{exe}" --background'
     monkeypatch.setattr(autostart.sys, "frozen", False, raising=False)
     assert not autostart.supported() and not autostart.set_enabled(True)  # never from source
 

@@ -307,6 +307,10 @@ class AutoTypeFlow(QObject):
         self._new: tuple | None = None  # (token, window, username, password) while the save runs
         self.vc.applied.connect(self._new_saved)
         self.watcher = sendkeys.ForegroundWatcher()
+        lx = getattr(sendkeys, "_lx", None)
+        if lx is not None:  # Linux: KDE's remembered permission to type
+            lx.keyboard.restore_token = win.config.portal_restore_token
+            lx.token_saver = self._save_portal_token
         win.activated.connect(self._show_fill_target)
         self._target = 0
         self._pending: tuple[int, float, bool] | None = None  # (window, when, Vaultline was hidden)
@@ -318,6 +322,11 @@ class AutoTypeFlow(QObject):
         for sig in (self.vc.locked, self.vc.pin_locked):
             sig.connect(lambda *_: self.stop())
         win.hidden_to_tray.connect(lambda: setattr(self, "_pending", None))
+
+    def _save_portal_token(self, token: str) -> None:
+        if token != self.win.config.portal_restore_token:
+            self.win.config.portal_restore_token = token
+            self.win.config.save()
 
     @property
     def busy(self) -> bool:
@@ -425,7 +434,8 @@ class AutoTypeFlow(QObject):
                              if window_matches(pat, title)), "")
         if self.win.icon_mode:
             self.win.collapse_panel()
-        self._type(view, sequence, target, whole=not field, literal=literal)
+        # let the panel finish closing: KWin hands focus to the next window in the stack when it goes
+        QTimer.singleShot(250, lambda: self._type(view, sequence, target, whole=not field, literal=literal))
 
     # ---- new login for this window --------------------------------------------------------
     def _new_from_picker(self) -> None:
@@ -519,6 +529,10 @@ class AutoTypeFlow(QObject):
         if sendkeys.runs_above_us(target):
             diag("not typed: admin window")
             self._say_admin(sendkeys.window_title(target))
+            return
+        if not sendkeys.keyboard_ready():  # Linux: the desktop must allow typing first (asks once)
+            sendkeys.prepare_keyboard(lambda ok, why: self._type_new_login(target, values, password)
+                                      if ok else self._say("Saved, but nothing was typed", why))
             return
         front = sendkeys.foreground_window() == target
         if not front and not sendkeys.bring_to_front(target):
@@ -619,6 +633,10 @@ class AutoTypeFlow(QObject):
             in_password = build(PASSWORD_BOX, view) if whole and literal is None else None
         except SequenceError as exc:
             self._say("Can't fill this entry", f"{view.title or 'This entry'}'s Auto-Type sequence: {exc}")
+            return
+        if not sendkeys.keyboard_ready():  # Linux: the desktop must allow typing first (asks once)
+            sendkeys.prepare_keyboard(lambda ok, why: self._type(view, sequence, target, whole, literal)
+                                      if ok else self._say("Can't type into other windows", why))
             return
         if sendkeys.foreground_window() != target and not sendkeys.bring_to_front(target):
             self._say("Couldn't switch to the window", "Click into it and try again.")

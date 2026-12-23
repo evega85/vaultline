@@ -343,6 +343,9 @@ class VaultController(QObject):
         if not managed:
             return
         main = self._vault
+        if main.offline or any(a.vault.offline for a in managed.values()):
+            self._sync_timer.start(60000)  # read-only copies: nothing to push; look again later
+            return
         vaults = {k: a.vault for k, a in managed.items()}
         names = {k: a.item.name for k, a in managed.items()}
         decisions = dict(self._decisions)
@@ -397,6 +400,7 @@ class VaultController(QObject):
             if a.snap is None:
                 self._detach(key)
                 self._attach(a.item)
+        self._debounce.start(0)  # an offline copy looks for its real file again
         self._remerge("vaults")
 
     def _attach_failed(self, key: str, message: str) -> None:
@@ -430,7 +434,8 @@ class VaultController(QObject):
                     u = gdata[u][1]
                 shares = tuple(sorted(sharing.effective_shares(e.data, anc) & known))
                 entries.append(replace(e, shares=shares) if shares else e)
-            main = Snapshot(entries, main.groups, main.icons, main.root_uuid, main.binned, main.vaults)
+            main = Snapshot(entries, main.groups, main.icons, main.root_uuid, main.binned, main.vaults,
+                            offline=main.offline)
         self._snapshot = multivault.merge(main, attached, infos)
         self._router = Router(self._snapshot)
         if reason:
@@ -796,3 +801,5 @@ class VaultController(QObject):
         if self._stat_again:
             self._stat_again = False
             self._debounce.start()
+        elif self.is_unlocked and any(v.offline for v in self._vaults().values()):
+            self._debounce.start(15000)  # no file to watch yet: look again every so often

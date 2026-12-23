@@ -86,6 +86,20 @@ def _device_allowed(rule: str, host: str) -> bool:
     return not wanted or host in wanted
 
 
+# Off Windows: Windows drive letters in AutoOpen paths, mapped to where that drive is mounted here.
+DRIVE_MAP = {"G": "~/Google Drive"}
+
+
+def _map_drive(text: str) -> str:
+    """'G:\\x\\y.kdbx' -> '~/Google Drive/x/y.kdbx' on Linux/macOS; unchanged on Windows or if unmapped."""
+    if os.name == "nt" or len(text) < 3 or text[1] != ":" or text[2] not in "\\/":
+        return text
+    root = DRIVE_MAP.get(text[0].upper())
+    if not root:
+        return text
+    return os.path.join(os.path.expanduser(root), *[part for part in text[3:].replace("\\", "/").split("/") if part])
+
+
 def resolve_path(text: str, main_path: str) -> str:
     """An AutoOpen URL or key file path as a local path: {DB_DIR}, file:// and kdbx:// handled,
     relative paths taken from the main database's folder."""
@@ -105,7 +119,7 @@ def resolve_path(text: str, main_path: str) -> str:
         text = p
     elif low.startswith("kdbx://"):
         text = text[7:]
-    text = os.path.expandvars(text)
+    text = _map_drive(os.path.expandvars(text))
     if not os.path.isabs(text):
         text = os.path.join(db_dir, text)
     return os.path.normpath(text)
@@ -174,7 +188,8 @@ def merge(main: Snapshot, attached: dict[str, tuple[str, Snapshot]], infos: list
         icons.update(snap.icons)
     groups.sort(key=lambda gv: tuple(p.casefold() for p in gv.path))
     entries.sort(key=lambda v: (v.title.casefold(), v.username.casefold()))
-    return Snapshot(entries, groups, icons, main.root_uuid, binned, list(infos))
+    offline = max([main.offline, *(s.offline for _n, s in attached.values())])
+    return Snapshot(entries, groups, icons, main.root_uuid, binned, list(infos), offline=offline)
 
 
 _TWICE = "*"  # owner of an id found in more than one database

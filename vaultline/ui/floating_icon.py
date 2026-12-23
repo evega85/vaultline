@@ -27,6 +27,7 @@ EDGE_GAP = 6        # distance kept from a side or bottom edge it sticks to; the
                     # like the bar it grows into
 RADIUS = 8          # Windows 11's rounded window corner, as on the palette
 DRAG_START = 4      # px the mouse must move before a press becomes a drag
+SYS_MOVE_WAIT = 20.0  # s a compositor-driven drag may go without reporting a position before it counts as done
 HEAL_MS = 5000      # while shown, check this often that the window still has the right size
 HEAL_LOG = DATA_DIR / "icon.log"  # one line per repair: sizes and scale only
 WM_DISPLAYCHANGE, WM_DPICHANGED = 0x007E, 0x02E0
@@ -106,9 +107,21 @@ def panel_position(icon: QRect, width: int, max_height: int, area: QRect, side: 
     return QPoint(x, max(y, area.top()))
 
 
+_work_areas: list[tuple[QRect, QRect]] = []  # (screen, its part free of taskbars), see set_work_areas
+
+
+def set_work_areas(areas: list[tuple[QRect, QRect]]) -> None:
+    """What the desktop says is free of taskbars. Wayland doesn't tell Qt, whose availableGeometry() is
+    the whole screen there: after a zoom change the icon went under the taskbar (owner's report, 2026-12-22)."""
+    _work_areas[:] = areas
+
+
 def screen_area(rect: QRect) -> QRect:
     """Work area of the screen holding the middle of `rect` (or the primary screen)."""
     screen = QGuiApplication.screenAt(rect.center()) or QGuiApplication.primaryScreen()
+    for whole, free in _work_areas:
+        if whole == screen.geometry():  # not one from before a change of zoom or resolution
+            return free
     return screen.availableGeometry()
 
 
@@ -121,8 +134,13 @@ class FloatingIcon(QWidget):
     settings_requested = Signal()
 
     def __init__(self):
-        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
-                         | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint)
+        flags = (Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+                 | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint)
+        if QGuiApplication.platformName() == "xcb":
+            # Linux X11 / XWayland: unmanaged by the window manager, as a menu is. Otherwise COSMIC ignores
+            # move() (no dragging), tiles or maximises it at a screen edge, and lets windows cover it.
+            flags |= Qt.X11BypassWindowManagerHint
+        super().__init__(None, flags)
         # On Windows 11 the tile gets the palette's own rounded corners and thin border from
         # Windows (DWM); elsewhere it paints them itself on a see-through window.
         self._native = native_available()
@@ -137,6 +155,11 @@ class FloatingIcon(QWidget):
         self._press: QPoint | None = None
         self._grab = QPoint()
         self._dragging = False
+        self._sys_moving = False  # the window manager is moving it (startSystemMove, Linux)
+        self._sys_moved = False   # ...and has reported a new position since (KWin reports only at the end)
+        self._sys_since = 0.0
+        self._sys_move_done = QTimer(self, singleShot=True, interval=400)
+        self._sys_move_done.timeout.connect(self._finish_system_move)
         self._hover = False
         self._home: QPoint | None = None  # where the user put it (place / drop), see go_home
         self._fallback = QPoint()
@@ -176,7 +199,7 @@ class FloatingIcon(QWidget):
         """Back to where the user put it. Windows moves windows around when a screen sleeps, wakes or
         changes scaling, and the icon drifted and stayed there (owner's report, 2026-11-30). Not while
         it's being pressed or dragged; a couple of pixels of scaling rounding is left alone."""
-        if self._press is not None or not self.isVisible():
+        if self._press is not None or self._sys_moving or not self.isVisible():
             return False
         target = self._home_point()
         if target is None or (self.pos() - target).manhattanLength() <= 2:
@@ -288,12 +311,48 @@ class FloatingIcon(QWidget):
         now = e.globalPosition().toPoint()
         if not self._dragging and (now - self._press).manhattanLength() >= DRAG_START:
             self._dragging = True
+            if QGuiApplication.platformName() == "wayland" and self._start_system_move():
+                return
         if self._dragging:
             target = now - self._grab
             top = screen_area(QRect(target, self.size())).top()
             if target.y() < top + SNAP:  # sticks to the top while dragged, as the bar does
                 target.setY(top)
             self.move(target)
+
+    def _start_system_move(self) -> bool:
+        """Let the compositor drag the icon: native Wayland ignores a window moving itself (move() does
+        nothing), so the drag below can't work there. Under X11 the icon bypasses the window manager instead."""
+        handle = self.windowHandle()
+        if handle is None or not handle.startSystemMove():
+            return False
+        self._press = None
+        self._dragging = False
+        self._sys_moving = True
+        self._sys_moved = False
+        self._sys_since = time.monotonic()
+        self._sys_move_done.start()
+        return True
+
+    def moveEvent(self, e) -> None:  # noqa: N802
+        super().moveEvent(e)
+        if self._sys_moving:
+            self._sys_moved = True
+            self._sys_move_done.start()  # finished once it has stopped moving for a moment
+
+    def _finish_system_move(self) -> None:
+        if not self._sys_moving:
+            return
+        if QGuiApplication.mouseButtons() & Qt.LeftButton:
+            self._sys_move_done.start()  # still held: the user is pausing mid-drag
+            return
+        if not self._sys_moved and time.monotonic() - self._sys_since < SYS_MOVE_WAIT:
+            self._sys_move_done.start()  # no position yet: the compositor may still be dragging it
+            return
+        self._sys_moving = False
+        self.move(snap_point(self.pos(), ICON_SIZE, screen_area(self.frameGeometry())))
+        self._home = self.pos()
+        self.moved.emit(self.pos())
 
     def mouseReleaseEvent(self, e) -> None:  # noqa: N802
         if e.button() != Qt.LeftButton or self._press is None:

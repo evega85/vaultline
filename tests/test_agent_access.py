@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import sys
 import io
 import json
 import threading
@@ -143,9 +144,12 @@ def test_deny_timeout_and_allow_once(agent):
     assert req.title == "AWS Console" and req.field == "otp" and req.folder == "Work"
     assert "python" in req.client.lower() and "PID" in req.client  # the calling program, from the pipe
     # its parent: whatever started this pytest run (python.exe via a venv locally, pwsh.exe on CI)
-    import ctypes
-    from vaultline.agent_access import _parent_name
-    parent = _parent_name(ctypes.WinDLL("kernel32", use_last_error=True), os.getpid())
+    from vaultline import agent_access
+    if sys.platform == "win32":
+        import ctypes
+        parent = agent_access._parent_name(ctypes.WinDLL("kernel32", use_last_error=True), os.getpid())
+    else:
+        parent = agent_access._exe_name_linux(os.getppid())
     assert parent and req.client.endswith(f", started by {parent}"), req.client
 
     log = log_text(a)

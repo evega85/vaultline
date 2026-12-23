@@ -393,6 +393,7 @@ class Snapshot:
     root_uuid: str
     binned: list = field(default_factory=list)  # EntryViews in the recycle bin (for restoring), not listed
     vaults: list = field(default_factory=list)  # multivault.VaultInfo for attached databases (merged snapshots)
+    offline: float = 0.0  # not 0: opened from the local copy (time it was made); the file itself couldn't be read
 
 
 # ---- changes ------------------------------------------------------------------
@@ -640,6 +641,13 @@ def _hex_to_b64_uuid(hexstr: str) -> str:
     return base64.b64encode(uuidlib.UUID(hex=hexstr).bytes).decode()
 
 
+def offline_copy_path(path, backup_dir: Path) -> Path:
+    """Where the local copy of the database at `path` is kept (next to the backups folder)."""
+    p = Path(path)
+    tag = hashlib.sha1(os.path.normcase(os.path.abspath(p)).encode("utf-8")).hexdigest()[:10]
+    return Path(backup_dir).parent / "offline" / f"{p.stem}-{tag}.kdbx"
+
+
 class Vault:
     def __init__(self, path: str, password: str | None, keyfile: str | None, backup_dir: Path,
                  backups_to_keep: int = 10):
@@ -653,6 +661,7 @@ class Vault:
         self.last_touched: list[str] = []  # entry uuids changed by the last save()
         self.last_report: list[dict] = []  # value-free notes from the last save() (card fixes)
         self.last_transfer: dict[str, str] = {}  # old entry uuid -> new, from the last Transfer
+        self.offline = 0.0  # set while open from the local copy (see offline_copy)
 
     # ---- reading -------------------------------------------------------
     def _read_disk(self) -> bytes:
@@ -680,8 +689,40 @@ class Vault:
         except Exception as exc:  # construct parsing errors, bad keyfile, etc.
             raise FileUnreadable(f"Could not open database: {exc}") from None
 
+    # ---- offline copy ----------------------------------------------------
+    # After every good open or save the encrypted file is also kept in <data>/offline. When the file can't
+    # be read later (no internet and the drive mount has nothing, a drive not mounted yet) that copy opens
+    # read-only; saves are refused until the real file is back, so two versions can never drift apart.
+    @property
+    def offline_copy(self) -> Path:
+        return offline_copy_path(self.path, self._backup_dir)
+
+    def _remember(self, data: bytes) -> None:
+        try:
+            dest = self.offline_copy
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.exists() and dest.stat().st_size == len(data) and _sha(dest.read_bytes()) == _sha(data):
+                return
+            tmp = dest.with_name(dest.name + ".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, dest)
+        except OSError:
+            pass  # the copy is a convenience: never block opening or saving for it
+
     def open(self) -> Snapshot:
-        data = self._read_disk()
+        try:
+            data = self._read_disk()
+            self.offline = 0.0
+        except VaultError:
+            try:
+                data = self.offline_copy.read_bytes()
+                self.offline = self.offline_copy.stat().st_mtime
+            except OSError:
+                raise VaultError(f"Database not found: {self.path}") from None
         if not data:
             backups = sorted(self._backup_dir.glob(f"{self.path.stem}.*.kdbx"))
             hint = (f" The latest backup is {backups[-1]}: copy it over the database file to restore it."
@@ -689,16 +730,32 @@ class Vault:
             raise FileUnreadable("The database file is empty (0 bytes)." + hint)
         self._kp = self._parse(data)
         self._sha = _sha(data)
+        if not self.offline:
+            self._remember(data)
         return self.snapshot()
 
     def reload_if_changed(self) -> Snapshot | None:
-        """Re-read the file if its contents changed. Returns None if unchanged."""
+        """Re-read the file if its contents changed. Returns None if unchanged. While offline: looks once
+        for the real file, and leaves offline mode when it is readable again."""
+        if self.offline:
+            try:
+                data = self.path.read_bytes()
+            except OSError:
+                return None
+            if not data:
+                return None
+            self._kp = self._parse(data)  # raises if mid-sync / corrupt; caller retries later
+            self._sha = _sha(data)
+            self.offline = 0.0
+            self._remember(data)
+            return self.snapshot()
         data = self._read_disk()
         sha = _sha(data)
         if sha == self._sha:
             return None
         self._kp = self._parse(data)  # raises if mid-sync / corrupt; caller retries later
         self._sha = sha
+        self._remember(data)
         return self.snapshot()
 
     def _meta(self):
@@ -754,7 +811,7 @@ class Vault:
             (binned if in_bin else views).append(self._entry_view(e, path))
         views.sort(key=lambda v: (v.title.casefold(), v.username.casefold()))
         binned.sort(key=lambda v: v.modified or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
-        return Snapshot(views, groups, self._custom_icons(), root.uuid.hex, binned)
+        return Snapshot(views, groups, self._custom_icons(), root.uuid.hex, binned, offline=self.offline)
 
     def _entry_view(self, e, path: tuple[str, ...]) -> EntryView:
         items = _string_items(e)
@@ -848,6 +905,9 @@ class Vault:
 
     def save(self, changes: list) -> tuple[Snapshot, bool]:
         """Apply changes and write the file. Returns (snapshot, merged_external)."""
+        if self.offline:
+            raise VaultError("You're offline: this is the last synced copy and can't be changed. "
+                             "Changes work again once the database file is reachable.")
         merged = False
         for _ in range(4):
             self.last_touched = []
@@ -890,6 +950,7 @@ class Vault:
                 raise
             self._kp = verified
             self._sha = _sha(data)
+            self._remember(data)
             if new_password is not None:
                 self._password = new_password
             return self.snapshot(), merged

@@ -1,6 +1,6 @@
 """vaultline-cli: organise the vault from a terminal while Vaultline is unlocked.
 
-Talks to the running app over a named pipe only your Windows account can open.
+Talks to the running app over a named pipe (a socket off Windows) only your account can open.
 Turn it on in Vaultline > Settings > "Allow command-line access".
 Never prints secrets (passwords, card numbers or codes, notes, OTP secrets,
 custom field values), except `secret` below, which is off unless you share a
@@ -62,36 +62,58 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import socket
+import struct
 import sys
 import time
 
-from . import pipe_name
+from . import pipe_address
 
-PIPE = "\\\\.\\pipe\\" + pipe_name("cli")
+PIPE = ("\\\\.\\pipe\\" if sys.platform == "win32" else "") + pipe_address("cli")
 
 
 class CliFailure(Exception):
     pass
 
 
+def _connect(timeout: float):
+    """The open connection as an unbuffered binary file."""
+    if sys.platform == "win32":
+        return open(PIPE, "r+b", buffering=0)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:  # makefile() keeps it open
+        sock.settimeout(timeout)
+        sock.connect(PIPE)
+        if hasattr(socket, "SO_PEERCRED"):  # never talk to a socket another user put there (temp folder)
+            _, uid, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            if uid != os.getuid():
+                raise CliFailure("Another user's program is answering in Vaultline's place.")
+        return sock.makefile("rwb", buffering=0)
+
+
 def call(cmd: str, args: dict | None = None, timeout: float = 120.0) -> object:
     deadline = time.monotonic() + 5
     while True:
         try:
-            fh = open(PIPE, "r+b", buffering=0)
+            fh = _connect(timeout)
             break
-        except FileNotFoundError:
+        except (FileNotFoundError, ConnectionRefusedError):  # (refused: left behind by a crash)
             raise CliFailure("Vaultline isn't running. Start it and unlock the vault.") from None
         except OSError as exc:  # pipe busy: another client is talking
             if time.monotonic() > deadline:
                 raise CliFailure(f"Could not reach Vaultline: {exc}") from None
             time.sleep(0.1)
     with fh:
-        fh.write(json.dumps({"cmd": cmd, "args": args or {}}).encode("utf-8") + b"\n")
+        data = memoryview(json.dumps({"cmd": cmd, "args": args or {}}).encode("utf-8") + b"\n")
+        while data:  # a socket may take a long request in parts
+            data = data[fh.write(data):]
         buf = b""
         end = time.monotonic() + timeout
         while b"\n" not in buf:
-            chunk = fh.read(65536)
+            try:
+                chunk = fh.read(65536)
+            except TimeoutError:
+                raise CliFailure("Timed out waiting for Vaultline") from None
             if not chunk:
                 break
             buf += chunk

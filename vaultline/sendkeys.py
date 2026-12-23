@@ -469,3 +469,33 @@ class ForegroundWatcher:
         if self._hook:
             _u32.UnhookWinEvent(wintypes.HANDLE(self._hook))
             self._hook = None
+
+
+# ---- typing needs a desktop permission first (Linux); always ready on Windows --------------------
+def keyboard_ready() -> bool:
+    return True
+
+
+def prepare_keyboard(callback: Callable[[bool, str], None]) -> None:
+    callback(True, "")
+
+
+# ---- Linux (KDE Plasma, Wayland): the same functions, see linux_sendkeys.py ----------------------
+if sys.platform.startswith("linux") and os.environ.get("QT_QPA_PLATFORM", "wayland") != "offscreen":
+    from . import linux_sendkeys as _lx
+    foreground_window, window_title, window_class, window_pid = (_lx.foreground_window, _lx.window_title,
+                                                                 _lx.window_class, _lx.window_pid)
+    is_window, is_own, is_fill_target, bring_to_front = _lx.is_window, _lx.is_own, _lx.is_fill_target, _lx.bring_to_front
+    runs_above_us, modifiers_down, send_vk, send_char = (_lx.runs_above_us, _lx.modifiers_down, _lx.send_vk,
+                                                         _lx.send_char)
+    ForegroundWatcher, keyboard_ready, prepare_keyboard = _lx.ForegroundWatcher, _lx.keyboard_ready, _lx.prepare_keyboard
+    _windows_type_steps = type_steps
+
+    def type_steps(steps: list[Step], target: int, **kw) -> Result:  # noqa: F811
+        kw.setdefault("foreground", foreground_window)  # (the Windows default was bound at definition)
+        kw.setdefault("modifiers", modifiers_down)
+        result = _windows_type_steps(steps, target, **kw)
+        if not result.ok and result.message.startswith("Windows refused"):
+            result.message = result.message.replace("Windows refused the keystroke",
+                                                    "The desktop stopped the typing")
+        return result
