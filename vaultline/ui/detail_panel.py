@@ -98,7 +98,37 @@ class _NotesLabel(QLabel):
         menu.exec(e.globalPos())
 
 
-class _Field(QWidget):
+class _CopyRow(QFrame):
+    """A field row that copies its value when clicked anywhere but its buttons, like its copy icon."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("CopyRow")
+        self._copy = None
+        self._pressed = False
+
+    def set_copy(self, copy, tip: str) -> None:
+        self._copy = copy
+        self.setToolTip(tip)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setStyleSheet(f"#CopyRow:hover {{ background: {theme.HOVER}; border-radius: 9px; }}")
+
+    def mousePressEvent(self, e) -> None:
+        # a click on a turned-off button lands here too: it isn't a click on the row
+        on_button = isinstance(self.childAt(e.position().toPoint()), QToolButton)
+        self._pressed = self._copy is not None and e.button() == Qt.LeftButton and not on_button
+        if not self._pressed:
+            super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:
+        pressed, self._pressed = self._pressed, False
+        if pressed and e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self._copy()
+            return
+        super().mouseReleaseEvent(e)
+
+
+class _Field(_CopyRow):
     def __init__(self, label: str, value: str, panel: "DetailPanel", secret: bool = False,
                  mono: bool = False, url: bool = False, wrap: bool = False, copy_value: str | None = None,
                  fill: str = "", fill_options: list[tuple[str, str]] | None = None):
@@ -143,6 +173,8 @@ class _Field(QWidget):
         copy = _tool(icons.COPY, f"Copy {label.lower()}")
         to_copy = value if copy_value is None else copy_value
         copy.clicked.connect(lambda: panel.copy_text.emit(label, to_copy))
+        if not wrap:  # notes: a click there selects text
+            self.set_copy(copy.click, f"Click to copy {label.lower()}")
         row.addWidget(copy, 0, Qt.AlignTop)
         lay.addLayout(row)
         self._render()
@@ -159,7 +191,7 @@ class _Field(QWidget):
             self.text.setText(_breakable(self._value))
 
 
-class _OtpField(QWidget):
+class _OtpField(_CopyRow):
     def __init__(self, view: EntryView, panel: "DetailPanel"):
         super().__init__()
         self.totp = view.totp
@@ -181,6 +213,7 @@ class _OtpField(QWidget):
         row.addWidget(panel.field_fill_button("otp", "one-time code"))
         copy = _tool(icons.COPY, "Copy code" if view.is_card else "Copy code (Ctrl+T)")  # Ctrl+T: card code
         copy.clicked.connect(lambda: panel.copy_text.emit("OTP", otplib.current(self.totp)[0]))
+        self.set_copy(copy.click, "Click to copy code")
         row.addWidget(copy)
         lay.addLayout(row)
         self.tick()

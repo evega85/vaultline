@@ -297,6 +297,45 @@ def test_single_click_shows_details(setup):
     assert view.panel.isVisible()
 
 
+def test_click_on_a_detail_row_copies(setup):
+    from vaultline import otp as otplib
+    from vaultline.ui.detail_panel import _Field, _OtpField
+    app, win, vc, clip, db = setup
+    unlock(app, win, vc)
+    view = win.vault_view
+    _click_row(app, view, "GitHub")
+    wait_for(app, lambda: False, 0.4)  # slide-in animation
+    copied = []
+    view.panel.copy_text.connect(lambda label, value: copied.append((label, value)))
+
+    def field(label):
+        return next(f for f in view.panel.findChildren(_Field) if f.findChild(QLabel).text() == label)
+
+    QTest.mouseClick(field("Username").text, Qt.LeftButton)  # on the value itself
+    assert copied == [("Username", "alex-dev")] and QGuiApplication.clipboard().text() == "alex-dev"
+    pw = field("Password")
+    QTest.mouseClick(pw, Qt.LeftButton, Qt.NoModifier, QPoint(5, 5))  # on the row's edge
+    assert copied[-1] == ("Password", "gh-pass") and "gh-pass" not in pw.text.text()  # still masked
+    otp = view.panel.findChild(_OtpField)
+    QTest.mouseClick(otp.code, Qt.LeftButton)
+    assert copied[-1][0] == "OTP" and len(copied[-1][1]) == len(otplib.current(otp.totp)[0])
+    shot(win, "8b-details-row-copied")
+
+    # the row's buttons keep their own job, turned off or not; a right-click copies nothing
+    count = len(copied)
+    QTest.mouseClick(pw.eye, Qt.LeftButton)
+    assert pw.text.text() == "gh-pass"
+    pw.eye.setEnabled(False)
+    QTest.mouseClick(pw.eye, Qt.LeftButton)
+    QTest.mouseClick(pw, Qt.RightButton, Qt.NoModifier, QPoint(5, 5))
+    assert len(copied) == count
+
+    # notes stay selectable: a click there copies nothing
+    note = _Field("Notes", "a made-up note", view.panel, wrap=True)
+    QTest.mouseClick(note, Qt.LeftButton, Qt.NoModifier, QPoint(5, 5))
+    assert len(copied) == count
+
+
 def test_folder_filter(setup):
     app, win, vc, clip, db = setup
     unlock(app, win, vc)

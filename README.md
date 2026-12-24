@@ -9,7 +9,7 @@
 ![Vaultline main window](docs/screenshot.png)
 
 - **Instant search.** Start typing and the list filters as you go. Arrow keys move, Enter copies the password.
-- **One-click copy.** Every row has **User**, **Pass** and a live **one-time code** (TOTP) with a countdown. Click one to copy it.
+- **One-click copy.** Every row has **User**, **Pass** and a live **one-time code** (TOTP) with a countdown. Click one to copy it. In the details panel, click anywhere on a field to copy it.
 - **Clipboard that cleans up after itself.** Copies clear after 20 seconds and stay out of clipboard history (Win+V on Windows, KDE's on Linux).
 - **Cards.** Card number, password, expiry (MM / YY), card code, website and the bank's phone numbers, with **Card · Pass · Code** buttons.
 - **Safe with cloud sync.** If Google Drive, OneDrive or Dropbox updates the file (say, after you edit on your phone), Vaultline reloads it. When you save, changes made elsewhere are merged in, not overwritten.
